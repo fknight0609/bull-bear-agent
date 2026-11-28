@@ -17,7 +17,13 @@ Update it when a decision changes.
 | dispatch node (Gemini picks workers; shared Gemini client in `src/llm.py`) | done, run live locally in the debug UI |
 | Worker nodes (x3) + fan-out edge after dispatch | done, run live locally in the debug UI |
 | synthesize node + `Thesis` model | done, run live locally in the debug UI |
-| Reviewer loop | next |
+| LangSmith tracing (`src/tracing.py`, `wrap_gemini` in `src/llm.py`, flush in the API) | built; needs `LANGSMITH_*` keys in `.env` (and Vercel for production traces) |
+| LangSmith evals (`evals/`, `scripts/run_evals.py`), dataset curated in LangSmith (decision 17) | built, evaluators unit-tested; seed + first run pending keys |
+| **Next:** trace-driven error analysis (see Build order) | next |
+| Baseline eval experiment | after error analysis |
+| Reviewer loop | after the baseline, compared against it |
+| Supabase: `runs` table / chat history | after the reviewer; for the chat UI, not for debugging (decision 18) |
+| Next.js chat UI (decision 16) | after Supabase |
 | FastAPI endpoint (`api/index.py`: `GET /health`, `POST /research`), run locally with uvicorn + curl | done, tests in `tests/test_api.py`; a live run hit Gemini 503s and a hang before the timeout was added (decision 15) |
 | Gemini client timeout and retry (`src/llm.py`), model `gemini-3.1-flash-lite` | done, live run through the API worked |
 | Model fallback on retry | backlog |
@@ -25,8 +31,29 @@ Update it when a decision changes.
 | Vercel config (`vercel.json` with `maxDuration` 100, `.vercelignore`) | done |
 | Deploy to Vercel (project `bull-bear-agent`, GitHub connected) | done: live in production, `/health`, `/docs` and a live `POST /research` checked; open to the public, see Backlog |
 | UI redo, rate limit, disclaimer, API key | backlog, before the URL is shared |
-| Next.js frontend (replaces Streamlit for users) | later |
-| Supabase database | later, use not decided yet |
+| Supabase pgvector + RAG | later, corpus not decided |
+
+## Build order (current)
+
+1. **Tracing on.** Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`,
+   `LANGSMITH_PROJECT` in `.env`; run queries from Streamlit or uvicorn and
+   check each trace shows parse_query → dispatch → workers → synthesize with
+   the Gemini calls nested inside.
+2. **Generate traces on purpose.** 20–30 hand-picked queries over a few days
+   (free-tier quota): narrow and broad questions, aliases (Google, AMD), dual
+   listings (Shell), several companies, nonsense.
+3. **Error analysis before evals.** Read the traces, note each failure in
+   plain words, then group them into failure types. Only failure types that
+   actually occur get an evaluator.
+4. **Grow the dataset from traces.** Add failing or interesting runs to the
+   `bull-bear-agent` dataset from the trace view ("Add to Dataset"), with the
+   expected outputs (schema in decision 17). Add an evaluator per failure
+   type: deterministic first, an LLM judge only for judgement calls such as
+   "the summary answers the question".
+5. **Baseline experiment.** `python scripts/run_evals.py`; this is what the
+   reviewer must beat.
+6. **Reviewer loop**, compared against the baseline in LangSmith.
+7. **Supabase, then the Next.js chat UI.**
 
 ## How we build
 
@@ -146,6 +173,49 @@ parse_query
     to `gemini-3.1-flash-lite`, and a live run through the API worked. Falling
     back to another model on retry is in the Backlog.
 
+16. **Chat UI is Next.js on Vercel; each message is an independent run.**
+    A ChatGPT-style conversation (message list, composer, past chats in a
+    sidebar) that calls the FastAPI API. Signed off as a Stack addition; add it
+    to CLAUDE.md's Stack section when it is built.
+    - **No graph memory.** The UI keeps the conversation; the graph stays
+      stateless. A clarifying answer or a picked candidate is sent as a new,
+      refined query (e.g. "Is Apple Inc. a buy?"). True follow-ups ("what about
+      its margins?") still need a checkpointer and `thread_id` (open question).
+    - **Progress while it runs.** Runs take 24 s or more, so the chat should
+      show node progress (resolving → fetching → writing). That needs request
+      model step 2: a streaming endpoint over `graph.stream()`.
+    - **Past chats come from Supabase,** so the `runs` table is built first
+      and may gain a `conversation_id`.
+17. **Evals are deterministic and quota-aware; the dataset lives in LangSmith.**
+    - **Source of truth is the LangSmith dataset `bull-bear-agent`,** because
+      examples are added from traces in the LangSmith UI.
+      `evals/dataset.json` (9 examples) only seeds it once
+      (`scripts/run_evals.py --seed`, which refuses if the dataset exists).
+      Git doesn't version the dataset; LangSmith keeps its version history.
+    - **Expected-output schema** for an example (every key optional; a metric
+      without its key is skipped): `status` (`resolved` | `ambiguous` |
+      `not_found` | `clarify`), `ticker`, `candidates_include` (list),
+      `required_workers`, `allowed_workers` (default: all three). With no
+      `status`, thesis metrics run whenever the run resolved.
+    - **Quota:** free-tier Gemini, so `--dry-run` prints the call estimate
+      (the seed set is ~21 calls for a full run), `--mode routing` runs only
+      parse_query and dispatch, `--only <ids>` picks examples (metadata `id`,
+      or the first 8 characters of the example uuid), and examples run one at
+      a time.
+    - **Metrics** (`evals/evaluators.py`): `status`, `ticker`, `candidates`,
+      `dispatch` (required ⊆ chosen ⊆ allowed), `thesis_present`,
+      `evidence_valid`, `evidence_coverage` (share of points that cite data),
+      `percent_grounded` (every "N%" in the text matches a data figure within
+      0.5 pp, a rule 1 check) and `missing_complete`. `evidence_valid` should
+      always be 1, since synthesize drops unknown keys; `evidence_coverage` is
+      where dropped keys show up.
+18. **Run persistence for debugging is LangSmith, not Supabase.** Every traced
+    run (each node, Gemini prompts and responses, fetched data, final state,
+    timings) is stored and searchable in LangSmith, and runs added to a
+    dataset are kept there. Supabase is for app features (chat history,
+    users) and is built with the chat UI. Revisit if traces are needed past
+    LangSmith's retention, or SQL over runs is wanted.
+
 ## State schema (`src/state.py`)
 
 Pydantic `AgentState`. Nodes receive the model instance and return a partial
@@ -252,13 +322,64 @@ yfinance rate limits from cloud IPs will likely bind before any Vercel limit.
 Gemini capacity errors (503) have already been seen locally; retries only
 help for short spikes.
 
-## Database (later): Supabase
+## Observability and evals: LangSmith
+
+Goal: read a trace of every run (each node, each Gemini call, inputs and
+outputs, timings) and score the agent against a fixed dataset.
+
+**Tracing** (built)
+- On only when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set;
+  `LANGSMITH_PROJECT` picks the project (default `default`). Local runs need
+  no deployment: the process sends traces straight to LangSmith's cloud.
+- LangGraph traces node spans itself. Gemini calls go through `google-genai`,
+  so `src/llm.py` wraps the client with `langsmith.wrappers.wrap_gemini`
+  (beta); each call shows its prompt, response and token usage under its node.
+- `src/tracing.py`: `run_config(source)` names the root run `research` and
+  tags it with the source (`api`, `streamlit`, `eval`) and the model;
+  `flush_traces()` blocks until traces are sent. The API calls it in a
+  `finally`, since Vercel can freeze the function on return; a flush error is
+  logged and never fails the request.
+- Ticker and dispatched workers are not tags (they are known only after
+  parse_query); filter on the root run's outputs instead.
+- **Vercel:** add the three `LANGSMITH_*` vars to the project settings, then
+  confirm production traces arrive. Flushing adds a little latency per request.
+- Traces contain user queries and fetched data; acceptable for this app.
+- `src/` runs with tracing off (no key set); tests don't need LangSmith.
+
+**Evals** (built; see decision 17)
+- Live Gemini and yfinance calls, so not part of `pytest` (the evaluators
+  themselves are unit-tested with fixtures). Run by hand, and before/after
+  prompt or model changes.
+- Later: an LLM judge for "summary answers the question", once error analysis
+  shows it's needed.
+
+**Why before the reviewer loop:** the loop adds rounds and re-runs that are
+hard to debug from the final state alone; traces show each round.
+
+## Database: Supabase
 
 Supabase is one Postgres database. "Vector" means the optional `pgvector`
-extension in that same database, not a separate DB. It isn't needed now. It
-would only be for semantic search over past theses or documents (RAG) later.
+extension in that same database, not a separate DB.
 
-What it stores isn't fully decided. Candidates:
+**Step 1: persist runs.** Write each finished run to a `runs` table from the
+API layer (not from inside graph nodes). A write failure is logged and does
+not fail the request.
+
+**Step 2: pgvector + RAG (later).** The corpus isn't decided. Options: past
+theses (find similar earlier research), or filings / earnings-call text (gives
+synthesize qualitative context). Constraints:
+- Retrieved text is tool-fetched data under rule 1: it goes into the prompt as
+  given data with a source, and any figure taken from it needs an evidence
+  key.
+- Retrieval would be a deterministic worker (embed query, vector search),
+  keeping decision 4. The embedding call is the one exception to "no LLM in
+  workers"; decide whether that's acceptable or embed in dispatch.
+- Embeddings via a Gemini embedding model; dimension fixed in the schema.
+
+**Connection from Vercel:** use Supabase's pooled connection string
+(transaction mode), since every function invocation opens a fresh connection.
+
+What else it may store:
 - **Research history (first use):** past queries and theses. Sketch of a
   `runs` table:
 
@@ -350,3 +471,8 @@ through the nodes.
   that's wanted, or use a reducer that replaces findings by `source`.
 - **Multi-turn clarification:** answering a clarifying question and resuming
   needs a checkpointer and a `thread_id`. Not needed yet.
+- **Stack section in CLAUDE.md:** LangSmith and Supabase are additions, so
+  CLAUDE.md's Stack list needs updating when each one is built.
+- **Supabase client:** `psycopg` with the pooled connection string, or
+  `supabase-py` (REST). Not decided.
+- **RAG corpus:** past theses vs. filings / transcripts (see Database).
