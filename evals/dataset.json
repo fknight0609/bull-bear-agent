@@ -1,0 +1,47 @@
+[
+  {
+    "id": "margin-narrow",
+    "inputs": {"user_query": "What is Nvidia's gross margin?"},
+    "outputs": {"status": "resolved", "ticker": "NVDA", "required_workers": ["financials"], "allowed_workers": ["financials"]}
+  },
+  {
+    "id": "buy-broad",
+    "inputs": {"user_query": "Should I buy Microsoft?"},
+    "outputs": {"status": "resolved", "ticker": "MSFT", "required_workers": ["price_history", "sector_performance", "financials"]}
+  },
+  {
+    "id": "price-narrow",
+    "inputs": {"user_query": "How has Tesla's stock traded over the last month?"},
+    "outputs": {"status": "resolved", "ticker": "TSLA", "required_workers": ["price_history"], "allowed_workers": ["price_history"]}
+  },
+  {
+    "id": "vs-sector",
+    "inputs": {"user_query": "How is Ford doing versus its sector?"},
+    "outputs": {"status": "resolved", "ticker": "F", "required_workers": ["price_history", "sector_performance"], "allowed_workers": ["price_history", "sector_performance"]}
+  },
+  {
+    "id": "overvalued-broad",
+    "inputs": {"user_query": "What do you think of Netflix right now?"},
+    "outputs": {"status": "resolved", "ticker": "NFLX", "required_workers": ["price_history", "sector_performance", "financials"]}
+  },
+  {
+    "id": "ambiguous-name",
+    "inputs": {"user_query": "Is Apple a buy?"},
+    "outputs": {"status": "ambiguous", "candidates_include": ["Apple Inc."]}
+  },
+  {
+    "id": "two-companies",
+    "inputs": {"user_query": "Compare Nvidia and Intel"},
+    "outputs": {"status": "clarify"}
+  },
+  {
+    "id": "no-company",
+    "inputs": {"user_query": "What's a good stock to buy?"},
+    "outputs": {"status": "clarify"}
+  },
+  {
+    "id": "not-found",
+    "inputs": {"user_query": "Tell me about Zzyzx Widgets"},
+    "outputs": {"status": "not_found"}
+  }
+]

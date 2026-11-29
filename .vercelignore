@@ -1,5 +1,6 @@
 tests/
 scripts/
+evals/
 src/temp/
 app.py
 .env
