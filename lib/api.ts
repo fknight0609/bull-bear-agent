@@ -1,6 +1,38 @@
 // Types and client for POST /api/research (api/index.py). Shapes mirror src/report.py and src/run_trace.py.
 
-export type Status = "done" | "needs_answer" | "pick" | "not_found" | "no_report";
+export type Status = "done" | "answer" | "needs_answer" | "pick" | "not_found" | "no_report";
+
+export type Lean = "leans_bullish" | "mixed" | "leans_bearish";
+
+export interface Signal {
+  key: string;
+  label: string;
+  value: string;
+  score: -1 | 0 | 1;
+  rule: string;
+}
+
+export interface HorizonView {
+  lean: Lean;
+  average: number;
+  signals: Signal[];
+}
+
+export interface Verdict {
+  overall: Lean;
+  confidence: "high" | "medium" | "low";
+  short_term: HorizonView | null;
+  long_term: HorizonView | null;
+  horizons_disagree: boolean;
+  sources: number;
+}
+
+export interface AnswerCard {
+  company_name: string;
+  ticker: string;
+  text: string;
+  facts: { label: string; value: string }[];
+}
 
 export interface Report {
   company_name: string;
@@ -10,6 +42,7 @@ export interface Report {
   bear_points: string[];
   overall: string[];
   partial: boolean;
+  verdict: Verdict | null;
 }
 
 export interface Previous {
@@ -49,6 +82,7 @@ export interface ResearchResponse {
   candidates: string[];
   previous: Previous | null;
   report: Report | null;
+  answer: AnswerCard | null;
   trace: RunTrace;
 }
 

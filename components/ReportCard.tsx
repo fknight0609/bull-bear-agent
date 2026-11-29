@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { Report } from "@/lib/api";
+import type { Lean, Report } from "@/lib/api";
+import VerdictPanel from "./VerdictPanel";
+
+const LEAN_TEXT: Record<Lean, string> = { leans_bullish: "Leans bullish", mixed: "Mixed", leans_bearish: "Leans bearish" };
 
 function Case({ kind, points }: { kind: "bull" | "bear"; points: string[] }) {
   return (
@@ -23,6 +26,7 @@ function Case({ kind, points }: { kind: "bull" | "bear"; points: string[] }) {
 function asText(r: Report): string {
   return [
     `${r.company_name} (${r.ticker})`,
+    ...(r.verdict ? [`Verdict: ${LEAN_TEXT[r.verdict.overall]} (${r.verdict.confidence} confidence)`] : []),
     "",
     "Summary",
     r.summary,
@@ -60,6 +64,7 @@ export default function ReportCard({ report, onAnother }: { report: Report; onAn
         {report.ticker && <span className="ticker">{report.ticker}</span>}
         <span className="asof">As of {today}</span>
       </div>
+      {report.verdict && <VerdictPanel verdict={report.verdict} />}
       {report.summary && (
         <section className="summary">
           <p className="label">Summary</p>

@@ -1,7 +1,15 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { research, type Previous, type Report, type ResearchRequest, type ResearchResponse } from "@/lib/api";
+import {
+  research,
+  type AnswerCard,
+  type Previous,
+  type Report,
+  type ResearchRequest,
+  type ResearchResponse,
+} from "@/lib/api";
+import AnswerCardView from "./AnswerCardView";
 import ReportCard from "./ReportCard";
 import TracesDrawer, { type TracedRun } from "./TracesDrawer";
 
@@ -9,7 +17,8 @@ type Msg =
   | { id: number; kind: "user"; text: string }
   | { id: number; kind: "bot"; text: string }
   | { id: number; kind: "pick"; query: string; candidates: string[]; chosen: string | null }
-  | { id: number; kind: "report"; report: Report };
+  | { id: number; kind: "report"; report: Report }
+  | { id: number; kind: "answer"; answer: AnswerCard };
 
 type NewMsg = Msg extends infer M ? (M extends Msg ? Omit<M, "id"> : never) : never;
 
@@ -80,6 +89,9 @@ export default function Chat() {
     switch (reply.status) {
       case "done":
         if (reply.report) add({ kind: "report", report: reply.report });
+        break;
+      case "answer":
+        if (reply.answer) add({ kind: "answer", answer: reply.answer });
         break;
       case "needs_answer":
         add({ kind: "bot", text: reply.question ?? "Which company did you mean?" });
@@ -196,6 +208,7 @@ export default function Chat() {
             );
           if (m.kind === "pick")
             return <Picker key={m.id} msg={m} disabled={!!working} onPick={(c) => pick(m.id, m.query, c)} />;
+          if (m.kind === "answer") return <AnswerCardView key={m.id} answer={m.answer} />;
           return <ReportCard key={m.id} report={m.report} onAnother={() => inputRef.current?.focus()} />;
         })}
 
