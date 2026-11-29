@@ -9,3 +9,5 @@ __pycache__
 docs/
 .env.local
 .vercel
+.next
+node_modules
