@@ -5,6 +5,7 @@ import streamlit as st
 
 from src.graph import graph
 from src.state import AgentState
+from src.tracing import run_config
 
 
 class ListHandler(logging.Handler):
@@ -30,7 +31,7 @@ if st.button("Run"):
     try:
         log.info("Graph invoked: user_query=%r", text)
         started = time.perf_counter()
-        result = graph.invoke({"user_query": text})
+        result = graph.invoke({"user_query": text}, config=run_config("streamlit"))
         log.info("Graph invoke took %.2fs", time.perf_counter() - started)
         state = AgentState.model_validate(result).model_dump(mode="json")
         log.info("Graph finished. Final state: %s", state)

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.graph import graph
 from src.state import AgentState
+from src.tracing import flush_traces, run_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("advisor")
@@ -43,7 +44,7 @@ def research(request: ResearchRequest) -> Any:
     started = time.perf_counter()
     try:
         log.info("Graph invoked: user_query=%r", request.query)
-        result = graph.invoke({"user_query": request.query})
+        result = graph.invoke({"user_query": request.query}, config=run_config("api"))
         log.info("Graph invoke took %.2fs", time.perf_counter() - started)
         state = AgentState.model_validate(result)
         log.info(
@@ -61,3 +62,8 @@ def research(request: ResearchRequest) -> Any:
         if os.environ.get("EXPOSE_ERRORS") == "1":  # local debugging only; never set this on a deployment
             content["error"] = f"{type(e).__name__}: {e}"
         return JSONResponse(status_code=500, content=content)
+    finally:
+        try:
+            flush_traces()
+        except Exception:
+            log.exception("Trace flush failed")  # tracing must never fail a request

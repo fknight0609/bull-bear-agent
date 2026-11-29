@@ -6,6 +6,7 @@ from functools import lru_cache
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+from langsmith.wrappers import wrap_gemini
 
 MODEL = "gemini-3.1-flash-lite"
 
@@ -20,10 +21,13 @@ load_dotenv()
 
 @lru_cache(maxsize=1)
 def client() -> genai.Client:
-    return genai.Client(
-        api_key=os.environ["GEMINI_API_KEY"],
-        http_options=types.HttpOptions(
-            timeout=REQUEST_TIMEOUT_MS,
-            retry_options=types.HttpRetryOptions(attempts=MAX_ATTEMPTS),
-        ),
+    # wrap_gemini traces generate_content to LangSmith when LANGSMITH_TRACING=true; otherwise a no-op.
+    return wrap_gemini(
+        genai.Client(
+            api_key=os.environ["GEMINI_API_KEY"],
+            http_options=types.HttpOptions(
+                timeout=REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(attempts=MAX_ATTEMPTS),
+            ),
+        )
     )

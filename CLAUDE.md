@@ -5,6 +5,7 @@ sector performance, financials), and produce a bull/bear thesis.
 ## Stack — do not substitute without asking
 LangGraph (Python SDK) · Gemini (google-genai)
 FastAPI (api/index.py) as the HTTP layer for deploys · Streamlit as the local debug UI
+LangSmith (tracing + evals; evals/ + scripts/run_evals.py, run by hand, not in pytest)
 Python 3.12+ · pip + venv
 
 ## Architecture

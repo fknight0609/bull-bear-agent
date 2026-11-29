@@ -20,7 +20,7 @@ def test_health() -> None:
 
 
 def test_research_returns_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(graph, "invoke", lambda state: _fake_state(state["user_query"]))
+    monkeypatch.setattr(graph, "invoke", lambda state, config=None: _fake_state(state["user_query"]))
     response = client.post("/research", json={"query": "  Nvidia margins?  "})
     assert response.status_code == 200
     body = response.json()
@@ -39,7 +39,7 @@ def test_overlong_query_rejected() -> None:
 
 
 def test_graph_exception_hides_details(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(state: dict) -> dict:
+    def boom(state: dict, config: dict | None = None) -> dict:
         raise RuntimeError("secret-api-key-leak")
 
     monkeypatch.setattr(graph, "invoke", boom)
@@ -50,7 +50,7 @@ def test_graph_exception_hides_details(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_expose_errors_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(state: dict) -> dict:
+    def boom(state: dict, config: dict | None = None) -> dict:
         raise RuntimeError("visible-when-enabled")
 
     monkeypatch.setattr(graph, "invoke", boom)

@@ -1,6 +1,8 @@
 fastapi==0.165.0
 google-genai==2.24.0
+langchain-core==1.6.2
 langgraph==1.2.16
+langsmith==0.12.2
 pandas==3.0.6
 pydantic==2.13.5
 python-dotenv==1.2.3
