@@ -17,9 +17,9 @@ Update it when a decision changes.
 | dispatch node (Gemini picks workers; shared Gemini client in `src/llm.py`) | done, run live locally in the debug UI |
 | Worker nodes (x3) + fan-out edge after dispatch | done, run live locally in the debug UI |
 | synthesize node + `Thesis` model | done, run live locally in the debug UI |
-| LangSmith tracing (`src/tracing.py`, `wrap_gemini` in `src/llm.py`, flush in the API) | built; needs `LANGSMITH_*` keys in `.env` (and Vercel for production traces) |
-| LangSmith evals (`evals/`, `scripts/run_evals.py`), dataset curated in LangSmith (decision 17) | built, evaluators unit-tested; seed + first run pending keys |
-| **Next:** trace-driven error analysis (see Build order) | next |
+| LangSmith tracing (`src/tracing.py`, `wrap_gemini` in `src/llm.py`, flush in the API) | done locally: traces arrive with node spans, nested Gemini calls and `source` tags; checked that no API key appears in trace data. Vercel `LANGSMITH_*` vars not set yet |
+| LangSmith evals (`evals/`, `scripts/run_evals.py`), dataset curated in LangSmith (decision 17) | built, evaluators unit-tested; dataset not seeded, no experiment run yet |
+| **Next:** trace-driven error analysis (see Build order) | in progress; findings so far in "Error analysis log" |
 | Baseline eval experiment | after error analysis |
 | Reviewer loop | after the baseline, compared against it |
 | Supabase: `runs` table / chat history | after the reviewer; for the chat UI, not for debugging (decision 18) |
@@ -341,6 +341,18 @@ outputs, timings) and score the agent against a fixed dataset.
   logged and never fails the request.
 - Ticker and dispatched workers are not tags (they are known only after
   parse_query); filter on the root run's outputs instead.
+- Tags are inherited by every node span; the Gemini runs from `wrap_gemini`
+  carry none. In the UI, `source` and `model` are under the run's Attributes
+  (metadata); tags show as labels in the runs list. LangSmith also records
+  `revision_id` (git commit, `-dirty` with uncommitted changes), so commit
+  before an eval experiment to tie it to an exact code version.
+- No `@traceable` decorators in our code: LangGraph records the root and
+  every node, `wrap_gemini` records Gemini calls. Plain functions inside
+  nodes (`resolve_ticker`, `fetch_*`, `build_data`) are not separate spans;
+  decorate them only if a trace needs their inputs and outputs.
+- **Open:** `api` doesn't separate local uvicorn from Vercel. Add an
+  environment tag from `VERCEL_ENV` (`local` / `preview` / `production`) when
+  production tracing is set up.
 - **Vercel:** add the three `LANGSMITH_*` vars to the project settings, then
   confirm production traces arrive. Flushing adds a little latency per request.
 - Traces contain user queries and fetched data; acceptable for this app.
@@ -355,6 +367,34 @@ outputs, timings) and score the agent against a fixed dataset.
 
 **Why before the reviewer loop:** the loop adds rounds and re-runs that are
 hard to debug from the final state alone; traces show each round.
+
+**Error analysis log** (findings from traces; each becomes an eval case and
+is fixed separately, not as part of logging it)
+
+| Query | What happened | Failure type |
+|---|---|---|
+| "Should I buy facebook stock" | Gemini extracted "Facebook"; `resolve_ticker` returned `no` (CSV lists "Meta Platforms, Inc. Class A"); `clarifying_question` stayed null, so the run ended with neither a question nor a thesis. | **Silent dead end** on not-found (parse_query only asks a question when zero or several companies are extracted). **Alias / former name** not resolved. |
+| "Tell me should I invest in a company that has recently in new because of their CEO's sex scandals" | No company extracted; generic clarifying question. Correct not to guess. | Clarifying question ignores the context. Event-based resolution needs a news/search tool, not model memory. No news data even once a company is named. |
+| "Should I invest in ServiceNow" | All deterministic metrics 1.0, all three workers. Thesis states no figures; "underperforming the sector" cites `price_history.price_vs_sma20`; missed the ~33% one-week drop (real, not a split artefact) and the gross-vs-operating margin gap; `missing` empty although there is no news. | **Vague claims** (no figures), **irrelevant evidence**, **missed key story**, **incomplete use of data**, **doesn't frame the question**. |
+| "What is Nvidia's gross margin?" | Correct: financials only, margin stated with evidence. | — (regression case) |
+
+Implications for the evaluators and the seed set:
+- The seed `not-found` example expects `status: not_found` with no question,
+  which is the silent dead end above; it should expect `clarify` once that is
+  fixed.
+- Passing every current metric doesn't mean a good thesis (ServiceNow).
+  Candidate metrics: `specificity` (a claim states the value of a cited key,
+  deterministic), `must_cite` (expected keys cited, deterministic),
+  `evidence_relevance`, `uses_key_data` and `answers_question` (LLM judge,
+  calibrated against hand labels).
+- Feedback keys for hand labelling in LangSmith: `specificity`,
+  `evidence_relevance`, `uses_key_data`, `honest_gaps`, `answers_question`,
+  plus a categorical `failure_type`.
+- Dataset splits: `regression` (must stay passing) and `capability`
+  (expected to fail now, climbed). Reference outputs describe behaviour and
+  evidence keys, not today's figures, since data is live. For synthesize
+  capability cases, freeze the findings from the trace as input and run only
+  synthesize (stable data, one Gemini call).
 
 ## Database: Supabase
 
