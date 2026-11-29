@@ -23,6 +23,7 @@ Update it when a decision changes.
 | Baseline eval experiment | after error analysis |
 | Reviewer loop | after the baseline, compared against it |
 | Supabase: `runs` table / chat history | after the reviewer; for the chat UI, not for debugging (decision 18) |
+| Response mode by worker count (23) + Python-scored verdict (24) | built on branch `verdict` (on top of `chatUI`); checked locally with live Gemini |
 | Next.js chat UI (decision 16), client-held resume (19), run trace (20), user-facing reply (21) | built on branch `chatUI`, moved ahead of the reviewer and Supabase; checked locally with live Gemini, Vercel preview to check |
 | FastAPI endpoint (`api/index.py`: `GET /health`, `POST /research`), run locally with uvicorn + curl | done, tests in `tests/test_api.py`; a live run hit Gemini 503s and a hang before the timeout was added (decision 15) |
 | Gemini client timeout and retry (`src/llm.py`), model `gemini-3.1-flash-lite` | done, live run through the API worked |
@@ -111,7 +112,8 @@ parse_query
    `evidence`: keys like `financials.gross_margin` or
    `derived.relative_return_30d`), `missing` (what was unavailable, set in
    Python) and `overall` (three short paragraphs for the chat, checked by
-   `percent_grounded` like the rest of the text). No buy/sell instruction. Evidence keys make every claim traceable to the data
+   `percent_grounded` like the rest of the text). No buy/sell instruction:
+   the report states a lean (decision 24), which is not an instruction. Evidence keys make every claim traceable to the data
    dict, so rule 1 can be checked rather than trusted.
 10. **Cross-source arithmetic lives inside synthesize, not in state.**
     `build_data` (pure Python, rule 2) formats fractions as percentage strings,
@@ -263,6 +265,38 @@ parse_query
     nobody needs to try the API by hand there and it advertises an endpoint
     that spends Gemini quota.
 
+23. **The number of workers decides the response mode.** `dispatch` sets
+    `response_mode`: one worker means a narrow question and gets an answer
+    card (`answer.md`: one to three sentences plus the figures, which Python
+    takes straight from the data); two or more get the full report with a
+    verdict. No extra Gemini call or classification: it follows from the
+    worker choice, and the dispatch fallback (all workers) gives a report. A
+    judgment question that needs only one source ("Is Nvidia's stock going
+    up?") gets an answer card, since one source isn't enough for a verdict.
+    Asking for the full report after an answer waits for multi-turn chat
+    (checkpointer + store); for now the user asks a broader question.
+24. **The verdict is scored in Python (`src/scoring.py`), not by the model.**
+    Each figure becomes a signal (+1, 0, -1) against fixed thresholds; a
+    horizon's lean is the signal average (>= +0.34 "Leans bullish", <= -0.34
+    "Leans bearish", else "Mixed"). Short term (weeks) needs price history:
+    30-day return vs sector (+-3 points; own return +-5% without sector data),
+    trend vs the 20-day average, distance from the 30-day high (within 3% /
+    15% or more below), sector backdrop. Long term (years) needs financials:
+    gross margin (50% / 25%), operating margin (20% / 5%), revenue growth
+    (15% / 0%), debt to equity (0.5 / 2.0), current ratio (1.5 / 1.0).
+    Overall: the average of the horizons, or "Mixed" when one leans bullish
+    and the other bearish. Confidence starts at high with three sources and
+    medium with two, and drops a level when signals are split or daily
+    volatility is above 4%. Figures are compared at their displayed
+    precision, so the score always matches what the user sees. Gemini gets
+    the verdict and must explain it; the `verdict_stated` eval checks the
+    summary names the lean and not the opposite one. Not a reviewer: it runs
+    once, before the text, and sends nothing back. The reviewer loop can
+    later use it to reject a thesis that contradicts it.
+    - **Known weak spots:** margin thresholds aren't sector-aware (Costco's
+      ~13% gross margin scores -1 by design of its business), and there is no
+      valuation signal, so "Leans bullish" can mean a good business at a high
+      price. Both are in the Backlog.
 ## State schema (`src/state.py`)
 
 Pydantic `AgentState`. Nodes receive the model instance and return a partial
@@ -277,8 +311,11 @@ dict of only the changed keys.
 | `resolution` | `Optional[TickerResolution]` | parse_query |
 | `clarifying_question` | `Optional[str]` | parse_query |
 | `mandates_dispatched` | `list[WorkerName]` | dispatch |
+| `response_mode` | `"answer"` (one worker) or `"report"` | dispatch |
 | `findings` | `Annotated[list[Finding], operator.add]` | workers |
-| `thesis` | `Optional[Thesis]` | synthesize |
+| `thesis` | `Optional[Thesis]` | synthesize (report mode) |
+| `verdict` | `Optional[Verdict]` (`src/scoring.py`) | synthesize (report mode) |
+| `answer` | `Optional[Answer]` (text + evidence keys) | synthesize (answer mode) |
 | `ticker` | read-only property from `resolution` | — |
 | `question_text` | read-only property: `user_query` plus any clarifying Q&A | — |
 
@@ -509,6 +546,14 @@ Supabase calls, and database access sits in its own module, not scattered
 through the nodes.
 
 ## Backlog
+
+- **Verdict: valuation and sector-aware margins (decision 24).** Add P/E (or
+  similar) to `fetch_financials` and score it as a long-term signal; score
+  margins against sector medians once those are fetched. Tune all thresholds
+  from error analysis on real traces.
+- **"Give me the full report" after an answer card (decision 23).** Needs
+  multi-turn chat: a checkpointer with an outside store (Redis or Postgres),
+  built with Supabase chat history.
 
 - **API key on `POST /research` (removed, re-add later).** The production URL
   is publicly reachable (Deployment Protection doesn't cover it) and every

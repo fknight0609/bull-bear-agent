@@ -16,10 +16,13 @@ Dynamic fan-out over a fixed set of workers (conditional edge returning a list o
        (surfaced to the UI; disambiguation among candidates is handled in the UI, not the graph)
        The graph is stateless: the client holds the state and resumes with a new run
        (`clarification` = question + answer, or `chosen_company` = picked candidate).
-    -> resolved -> dispatch (Gemini picks a subset of workers from a fixed list based on the query)
+    -> resolved -> dispatch (Gemini picks a subset of workers from a fixed list based on the query;
+       one worker = answer mode, two or more = report mode)
     -> parallel: any of {price_history, sector_performance, financials} workers
     -> each worker appends one Finding to state.findings
-    -> synthesize -> bull/bear thesis -> end
+    -> synthesize -> answer mode: short answer + figures
+                  -> report mode: verdict scored in Python (src/scoring.py), then bull/bear thesis explaining it
+    -> end
 Workers are deterministic: no LLM calls inside workers.
 Planned later: a reviewer loop after the workers, capped by a review_round counter.
 
@@ -36,6 +39,7 @@ src/tools/     data fetchers (yfinance)
 src/nodes/     one graph node per file
 src/graph.py   wires nodes into the LangGraph graph
 src/prompts/   prompt templates
+src/scoring.py deterministic verdict: thresholds -> signals -> lean per horizon + confidence
 src/report.py  final state -> what the chat shows (no errors, no `missing`, no unchosen workers)
 src/run_trace.py  runs the graph and records the per-node trace for "Check traces"
 api/index.py   FastAPI: GET /health, POST /api/research (docs at /api/docs, off in production)
