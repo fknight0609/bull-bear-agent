@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import get_args
 
-from src.llm import MODEL, client
+from src.llm import MODEL, client, note_llm_call
 from src.state import AgentState, Finding, Thesis, WorkerName
 
 PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
@@ -62,12 +62,17 @@ def evidence_keys(data: dict) -> set[str]:
 
 def write_thesis(user_query: str, company_name: str, ticker: str, data: dict) -> Thesis:
     """Ask Gemini to interpret `data` as a bull/bear thesis."""
-    prompt = (PROMPTS_DIR / "synthesize.md").read_text(encoding="utf-8").format(
-        user_query=user_query,
-        company_name=company_name,
-        ticker=ticker,
-        data=json.dumps(data, indent=2),
-    )
+    # Gemini sees only research that ran or failed; workers dispatch didn't choose are left out, so the
+    # text never mentions them. Thesis.missing is filled in by Python afterwards (see synthesize).
+    failed = [m for m in data["missing"] if not m.endswith(": not dispatched")]
+    variables = {
+        "user_query": user_query,
+        "company_name": company_name,
+        "ticker": ticker,
+        "data": json.dumps({k: v for k, v in data.items() if k != "missing"}, indent=2),
+        "failed": "\n".join(f"- {m}" for m in failed) or "(none)",
+    }
+    prompt = (PROMPTS_DIR / "synthesize.md").read_text(encoding="utf-8").format(**variables)
     log.info("Gemini call: write thesis (model=%s, prompt=synthesize.md)", MODEL)
     started = time.perf_counter()
     response = client().models.generate_content(
@@ -75,7 +80,9 @@ def write_thesis(user_query: str, company_name: str, ticker: str, data: dict) ->
         contents=prompt,
         config={"response_mime_type": "application/json", "response_schema": Thesis},
     )
-    log.info("Gemini response in %.2fs: %s", time.perf_counter() - started, response.text)
+    seconds = time.perf_counter() - started
+    log.info("Gemini response in %.2fs: %s", seconds, response.text)
+    note_llm_call("synthesize", "synthesize.md", variables, response.text, seconds)
     return Thesis.model_validate_json(response.text)
 
 
@@ -106,7 +113,7 @@ def synthesize(state: AgentState) -> dict:
         return {"thesis": thesis}
 
     try:
-        thesis = write_thesis(state.user_query, state.company_name, state.ticker, data)
+        thesis = write_thesis(state.question_text, state.company_name, state.ticker, data)
     except Exception:
         log.exception("Thesis generation failed, returning fallback thesis")
         return {
@@ -119,5 +126,6 @@ def synthesize(state: AgentState) -> dict:
         }
 
     thesis = drop_invalid_evidence(thesis, evidence_keys(data))
+    thesis.missing = data["missing"]  # deterministic: every failed or undispatched worker
     log.info("Thesis written: %d bull, %d bear points", len(thesis.bull_points), len(thesis.bear_points))
     return {"thesis": thesis}

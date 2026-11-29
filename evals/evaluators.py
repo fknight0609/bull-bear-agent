@@ -86,7 +86,7 @@ def _thesis_results(state: AgentState) -> list[dict]:
 
     # Rule 1: every percentage in the text matches a fetched or derived figure.
     known = _data_percents(data)
-    text = " ".join([thesis.summary] + [p.claim for p in points])
+    text = " ".join([thesis.summary] + [p.claim for p in points] + thesis.overall)
     stated = [float(m) for m in PERCENT_RE.findall(text)]
     if stated:
         ungrounded = [s for s in stated if not any(abs(abs(s) - abs(k)) <= PERCENT_TOLERANCE for k in known)]

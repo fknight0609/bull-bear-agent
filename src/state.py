@@ -39,10 +39,20 @@ class Thesis(BaseModel):
     bull_points: list[ThesisPoint]
     bear_points: list[ThesisPoint]
     missing: list[str]
+    overall: list[str] = []  # three short paragraphs; empty on the fallback theses
+
+
+class Clarification(BaseModel):
+    """The user's answer to a clarifying question from an earlier run (client-held state)."""
+
+    question: str
+    answer: str
 
 
 class AgentState(BaseModel):
     user_query: str
+    clarification: Optional[Clarification] = None  # input: set when resuming after a clarifying question
+    chosen_company: Optional[str] = None  # input: candidate name the user picked after an ambiguous lookup
     company_name: Optional[str] = None
     resolution: Optional[TickerResolution] = None
     clarifying_question: Optional[str] = None
@@ -53,3 +63,13 @@ class AgentState(BaseModel):
     @property
     def ticker(self) -> Optional[str]:
         return self.resolution.ticker if self.resolution else None
+
+    @property
+    def question_text(self) -> str:
+        """The user's question for dispatch and synthesize, including any clarifying answer."""
+        if self.clarification is None:
+            return self.user_query
+        return (
+            f"{self.user_query}\n"
+            f"(Asked: {self.clarification.question} The user answered: {self.clarification.answer})"
+        )

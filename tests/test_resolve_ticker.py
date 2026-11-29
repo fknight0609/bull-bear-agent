@@ -84,3 +84,11 @@ def test_query_with_regex_characters_is_literal(tmp_path):
     path = write_csv(tmp_path, [("AT&T Inc.", "T"), ("Other Co", "OTH")])
     assert resolve_ticker("at&t (", data_path=path).is_present == "no"
     assert resolve_ticker(".*", data_path=path).is_present == "no"
+
+
+def test_exact_name_wins_over_prefix_matches():
+    from src.tools.resolve_ticker import resolve_ticker as live
+
+    assert live("Apple").is_present == "ambiguous"
+    picked = live("Apple Inc.")
+    assert picked.is_present == "yes" and picked.ticker == "AAPL"
