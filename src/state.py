@@ -5,12 +5,14 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, model_validator
 
+from src.scoring import Verdict
 from src.tools.fetch_financials import Fundamentals
 from src.tools.fetch_price_history import PriceHistory
 from src.tools.fetch_sector_performance import SectorPerformance
 from src.tools.resolve_ticker import TickerResolution
 
 WorkerName = Literal["price_history", "sector_performance", "financials"]
+ResponseMode = Literal["answer", "report"]  # answer: one worker, a direct reply; report: verdict + bull/bear
 
 
 class Finding(BaseModel):
@@ -42,6 +44,13 @@ class Thesis(BaseModel):
     overall: list[str] = []  # three short paragraphs; empty on the fallback theses
 
 
+class Answer(BaseModel):
+    """A direct reply to a narrow question (one worker dispatched)."""
+
+    text: str
+    evidence: list[str]  # keys into the synthesize data dict, e.g. "financials.gross_margin"
+
+
 class Clarification(BaseModel):
     """The user's answer to a clarifying question from an earlier run (client-held state)."""
 
@@ -57,8 +66,11 @@ class AgentState(BaseModel):
     resolution: Optional[TickerResolution] = None
     clarifying_question: Optional[str] = None
     mandates_dispatched: list[WorkerName] = []  # written only by dispatch
+    response_mode: Optional[ResponseMode] = None  # written only by dispatch, from how many workers it chose
     findings: Annotated[list[Finding], operator.add] = []  # fan-in: each worker appends one
-    thesis: Optional[Thesis] = None  # written only by synthesize
+    thesis: Optional[Thesis] = None  # written only by synthesize, report mode
+    verdict: Optional[Verdict] = None  # written only by synthesize, report mode (src/scoring.py)
+    answer: Optional[Answer] = None  # written only by synthesize, answer mode
 
     @property
     def ticker(self) -> Optional[str]:

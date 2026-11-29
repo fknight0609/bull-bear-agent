@@ -7,7 +7,7 @@ scored, so they don't skew averages. Every reference key is optional (examples a
 LangSmith UI may have none); with no `status`, thesis metrics run whenever the run resolved. Pure functions: tested in tests/test_evaluators.py."""
 
 import re
-from typing import Any, get_args
+from typing import Any, Optional, get_args
 
 from src.nodes.synthesize import build_data, evidence_keys
 from src.state import AgentState, WorkerName
@@ -15,6 +15,7 @@ from src.state import AgentState, WorkerName
 ALL_WORKERS: list[WorkerName] = list(get_args(WorkerName))
 PERCENT_RE = re.compile(r"(-?\d+(?:\.\d+)?)\s?%")
 PERCENT_TOLERANCE = 0.5  # percentage points; allows "72%" for a data value of "72.1%"
+LEAN_WORDS = {"leans_bullish": "bullish", "leans_bearish": "bearish", "mixed": "mixed"}
 
 
 def run_status(state: AgentState) -> str:
@@ -66,6 +67,36 @@ def _routing_results(state: AgentState, expected: dict) -> list[dict]:
     return results
 
 
+def _known_percents(state: AgentState) -> list[float]:
+    """Every percentage the model was given: fetched/derived figures plus the verdict's values and rules."""
+    known = _data_percents(build_data(state.findings, state.mandates_dispatched))
+    if state.verdict is not None:
+        known += [float(m) for m in PERCENT_RE.findall(state.verdict.model_dump_json())]
+    return known
+
+
+def _grounded(text: str, known: list[float]) -> Optional[dict]:
+    stated = [float(m) for m in PERCENT_RE.findall(text)]
+    if not stated:
+        return None
+    ungrounded = [s for s in stated if not any(abs(abs(s) - abs(k)) <= PERCENT_TOLERANCE for k in known)]
+    score = 1 - len(ungrounded) / len(stated)
+    return _result("percent_grounded", score, f"ungrounded: {ungrounded}" if ungrounded else "")
+
+
+def _answer_results(state: AgentState) -> list[dict]:
+    if state.answer is None:
+        return [_result("answer_present", 0.0)]
+    results = [_result("answer_present", 1.0)]
+    valid = evidence_keys(build_data(state.findings, state.mandates_dispatched))
+    bad = sorted(k for k in state.answer.evidence if k not in valid)
+    results.append(_result("evidence_valid", float(not bad), f"unknown keys: {bad}" if bad else ""))
+    grounded = _grounded(state.answer.text, _known_percents(state))
+    if grounded:
+        results.append(grounded)
+    return results
+
+
 def _thesis_results(state: AgentState) -> list[dict]:
     if state.thesis is None:
         return [_result("thesis_present", 0.0)]
@@ -84,14 +115,19 @@ def _thesis_results(state: AgentState) -> list[dict]:
         cited = sum(1 for p in points if p.evidence)
         results.append(_result("evidence_coverage", cited / len(points), f"{cited}/{len(points)} points cite data"))
 
-    # Rule 1: every percentage in the text matches a fetched or derived figure.
-    known = _data_percents(data)
+    # Rule 1: every percentage in the text matches a fetched, derived or verdict figure.
     text = " ".join([thesis.summary] + [p.claim for p in points] + thesis.overall)
-    stated = [float(m) for m in PERCENT_RE.findall(text)]
-    if stated:
-        ungrounded = [s for s in stated if not any(abs(abs(s) - abs(k)) <= PERCENT_TOLERANCE for k in known)]
-        score = 1 - len(ungrounded) / len(stated)
-        results.append(_result("percent_grounded", score, f"ungrounded: {ungrounded}" if ungrounded else ""))
+    grounded = _grounded(text, _known_percents(state))
+    if grounded:
+        results.append(grounded)
+
+    # The summary states the computed lean and no opposite one.
+    if state.verdict is not None:
+        summary = thesis.summary.lower()
+        word = LEAN_WORDS[state.verdict.overall]
+        opposite = {"bullish": "bearish", "bearish": "bullish"}.get(word)
+        ok = word in summary and not (opposite and opposite in summary)
+        results.append(_result("verdict_stated", float(ok), "" if ok else f"expected '{word}' in summary"))
 
     # Every errored or undispatched worker is named in `missing`.
     absent = [f.source for f in state.findings if f.error is not None]
@@ -110,5 +146,5 @@ def score_run(outputs: dict, reference_outputs: dict) -> dict:
     results = _routing_results(state, reference_outputs)
     expects_thesis = reference_outputs.get("status", "resolved") == "resolved"
     if mode == "full" and expects_thesis and run_status(state) == "resolved":
-        results += _thesis_results(state)
+        results += _answer_results(state) if state.response_mode == "answer" else _thesis_results(state)
     return {"results": results}

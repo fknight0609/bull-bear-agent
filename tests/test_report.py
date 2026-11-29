@@ -66,3 +66,42 @@ def test_fallback_theses_give_no_report():
     assert build_reply(no_data).status == "no_report"
     empty = state(resolution=RESOLVED, findings=[OK], thesis=thesis(bull=(), bear=(), overall=()))
     assert build_reply(empty).status == "no_report"
+
+
+def test_answer_mode_gives_answer_card_with_cited_facts():
+    from src.state import Answer
+
+    s = state(
+        resolution=RESOLVED,
+        findings=[OK],
+        mandates_dispatched=["financials"],
+        response_mode="answer",
+        answer=Answer(text=" Gross margin is 70.0%. ", evidence=["financials.gross_margin", "financials.made_up"]),
+    )
+    reply = build_reply(s)
+    assert reply.status == "answer" and reply.report is None
+    assert reply.answer.text == "Gross margin is 70.0%."
+    assert [(f.label, f.value) for f in reply.answer.facts] == [("Gross margin", "70.0%")]
+
+
+def test_answer_without_citations_shows_the_whole_section():
+    from src.state import Answer
+
+    s = state(resolution=RESOLVED, findings=[OK], mandates_dispatched=["financials"], response_mode="answer",
+              answer=Answer(text="Margins are high.", evidence=[]))
+    labels = [f.label for f in build_reply(s).answer.facts]
+    assert labels[:2] == ["Gross margin", "Operating margin"] and len(labels) == 7
+
+
+def test_answer_mode_without_answer_is_no_report():
+    s = state(resolution=RESOLVED, findings=[OK], mandates_dispatched=["financials"], response_mode="answer")
+    assert build_reply(s).status == "no_report"
+
+
+def test_report_carries_the_verdict():
+    from src.scoring import score
+    from tests.test_workers import PRICE_HISTORY
+
+    verdict = score(PRICE_HISTORY, None, FUNDAMENTALS)
+    s = state(resolution=RESOLVED, findings=[OK], response_mode="report", thesis=thesis(), verdict=verdict)
+    assert build_reply(s).report.verdict == verdict

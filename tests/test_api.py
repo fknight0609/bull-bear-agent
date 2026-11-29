@@ -14,7 +14,7 @@ from src.nodes import parse_query as parse_module
 from src.nodes import price_history as price_history_module
 from src.nodes import sector_performance as sector_performance_module
 from src.nodes import synthesize as synthesize_module
-from src.state import Thesis, ThesisPoint
+from src.state import Answer, Thesis, ThesisPoint
 from tests.test_workers import FUNDAMENTALS, PRICE_HISTORY, SECTOR_PERFORMANCE
 
 client = TestClient(app)
@@ -26,12 +26,14 @@ THESIS = Thesis(
     missing=["price_history: not dispatched", "sector_performance: not dispatched"],
     overall=["One.", "Two.", "Three."],
 )
+ANSWER = Answer(text="Nvidia's gross margin is 70.0%.", evidence=["financials.gross_margin"])
+ALL = ["price_history", "sector_performance", "financials"]
 
 
 @pytest.fixture
 def stubbed(monkeypatch):
     """Stub every external call. Returns a dict the test can tweak before posting."""
-    cfg = {"companies": ["Nvidia"], "workers": ["financials"], "question": "Which company?"}
+    cfg = {"companies": ["Nvidia"], "workers": ALL, "question": "Which company?"}
     seen: dict = {}
 
     def fake_answer(user_query, question, answer):
@@ -43,6 +45,7 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(parse_module, "ask_clarifying_question", lambda q, reason, options: cfg["question"])
     monkeypatch.setattr(dispatch_module, "choose_workers", lambda q, name, ticker: cfg["workers"])
     monkeypatch.setattr(synthesize_module, "write_thesis", lambda *args: THESIS)
+    monkeypatch.setattr(synthesize_module, "write_answer", lambda *args: ANSWER)
     monkeypatch.setattr(price_history_module, "fetch_price_history", lambda t: PRICE_HISTORY)
     monkeypatch.setattr(sector_performance_module, "fetch_sector_performance", lambda t: SECTOR_PERFORMANCE)
     monkeypatch.setattr(financials_module, "fetch_financials", lambda t: FUNDAMENTALS)
@@ -56,8 +59,8 @@ def test_health() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_research_returns_report_and_trace(stubbed) -> None:
-    response = client.post("/api/research", json={"query": "  What is Nvidia's gross margin?  "})
+def test_several_workers_return_report_with_verdict(stubbed) -> None:
+    response = client.post("/api/research", json={"query": "  Should I buy Nvidia?  "})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "done"
@@ -65,8 +68,18 @@ def test_research_returns_report_and_trace(stubbed) -> None:
     assert report["ticker"] == "NVDA"
     assert report["bull_points"] == ["Gross margin is high."]
     assert report["overall"] == ["One.", "Two.", "Three."]
-    assert report["partial"] is False  # workers that weren't chosen don't make the report partial
+    assert report["verdict"]["overall"] == "leans_bullish"
+    assert report["verdict"]["confidence"] == "high"
     assert "missing" not in report and "findings" not in body
+
+
+def test_one_worker_returns_answer_with_facts_and_trace(stubbed) -> None:
+    stubbed["workers"] = ["financials"]
+    body = client.post("/api/research", json={"query": "What is Nvidia's gross margin?"}).json()
+    assert body["status"] == "answer"
+    assert body["report"] is None
+    assert body["answer"]["text"] == "Nvidia's gross margin is 70.0%."
+    assert body["answer"]["facts"] == [{"label": "Gross margin", "value": "70.0%"}]
     assert body["trace"]["nodes"] == {
         "parse_query": "ran",
         "dispatch": "ran",

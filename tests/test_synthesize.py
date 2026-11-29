@@ -92,8 +92,8 @@ def test_gemini_failure_returns_fallback_thesis(monkeypatch):
 def test_write_thesis_receives_built_data(monkeypatch):
     received = {}
 
-    def fake(user_query, company_name, ticker, data):
-        received.update(user_query=user_query, company_name=company_name, ticker=ticker, data=data)
+    def fake(user_query, company_name, ticker, data, verdict):
+        received.update(user_query=user_query, company_name=company_name, ticker=ticker, data=data, verdict=verdict)
         return Thesis(summary="s", bull_points=[], bear_points=[], missing=[])
 
     monkeypatch.setattr(module, "write_thesis", fake)
