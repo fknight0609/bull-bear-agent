@@ -116,7 +116,7 @@ def _thesis_results(state: AgentState) -> list[dict]:
         results.append(_result("evidence_coverage", cited / len(points), f"{cited}/{len(points)} points cite data"))
 
     # Rule 1: every percentage in the text matches a fetched, derived or verdict figure.
-    text = " ".join([thesis.summary] + [p.claim for p in points] + thesis.overall)
+    text = " ".join([thesis.summary] + [p.claim for p in points])
     grounded = _grounded(text, _known_percents(state))
     if grounded:
         results.append(grounded)

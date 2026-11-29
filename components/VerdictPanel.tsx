@@ -39,7 +39,7 @@ function Horizon({ title, view }: { title: string; view: HorizonView }) {
   );
 }
 
-export default function VerdictPanel({ verdict }: { verdict: Verdict }) {
+export default function VerdictPanel({ verdict, summary }: { verdict: Verdict; summary: string }) {
   return (
     <section className={`verdict ${verdict.overall}`}>
       <div className="verdict-head">
@@ -52,6 +52,7 @@ export default function VerdictPanel({ verdict }: { verdict: Verdict }) {
             {CONFIDENCE[verdict.confidence]} · {verdict.sources} of 3 data sources
           </span>
         </div>
+        {summary && <p className="verdict-summary">{summary}</p>}
         {verdict.horizons_disagree && (
           <p className="disagree">The short-term and long-term pictures point in different directions.</p>
         )}

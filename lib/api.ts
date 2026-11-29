@@ -27,11 +27,27 @@ export interface Verdict {
   sources: number;
 }
 
+export interface Fact {
+  label: string;
+  value: string;
+}
+
+export interface Reference {
+  title: string;
+  publisher: string;
+  links: { label: string; url: string }[];
+  period: string;
+  fetched_at: string;
+  inputs: Fact[];
+  calculations: { label: string; value: string; method: string }[];
+}
+
 export interface AnswerCard {
   company_name: string;
   ticker: string;
   text: string;
-  facts: { label: string; value: string }[];
+  facts: Fact[];
+  references: Reference[];
 }
 
 export interface Report {
@@ -40,9 +56,9 @@ export interface Report {
   summary: string;
   bull_points: string[];
   bear_points: string[];
-  overall: string[];
   partial: boolean;
   verdict: Verdict | null;
+  references: Reference[];
 }
 
 export interface Previous {

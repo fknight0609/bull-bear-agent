@@ -69,3 +69,12 @@ def test_missing_row_raises(monkeypatch):
     monkeypatch.setattr(module.yf, "Ticker", lambda ticker: _StubTicker(broken_income, BALANCE))
     with pytest.raises(ValueError, match="None of"):
         fetch_financials("AAPL")
+
+
+def test_source_records_fiscal_years_and_raw_line_items():
+    source = fetch_financials("AAPL").source
+    assert source.period_kind == "annual"
+    assert (source.period_start.year, source.period_end.year) == (2023, 2024)
+    inputs = {f.label: f.value for f in source.inputs}
+    assert inputs["Total Revenue"] == 1_000.0 and inputs["Total Revenue, prior year"] == 800.0
+    assert [link.url.rsplit("/", 2)[-2] for link in source.links] == ["financials", "balance-sheet"]

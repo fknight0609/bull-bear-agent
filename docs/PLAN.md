@@ -110,9 +110,8 @@ parse_query
 9. **`Thesis` shape.** `summary` (answers the user's question first), then
    `bull_points` and `bear_points`, each a `ThesisPoint` (`claim` plus
    `evidence`: keys like `financials.gross_margin` or
-   `derived.relative_return_30d`), `missing` (what was unavailable, set in
-   Python) and `overall` (three short paragraphs for the chat, checked by
-   `percent_grounded` like the rest of the text). No buy/sell instruction:
+   `derived.relative_return_30d`) and `missing` (what was unavailable, set in
+   Python). The three `overall` paragraphs were dropped in decision 25. No buy/sell instruction:
    the report states a lean (decision 24), which is not an instruction. Evidence keys make every claim traceable to the data
    dict, so rule 1 can be checked rather than trusted.
 10. **Cross-source arithmetic lives inside synthesize, not in state.**
@@ -252,9 +251,9 @@ parse_query
     (`ask_user` or `report`). Worker error text appears only here.
 21. **The user never sees raw state (`src/report.py`).** The reply has a
     `status` (`done`, `needs_answer`, `pick`, `not_found`, `no_report`) and,
-    when done, a `Report`: summary, bull and bear points, `overall` (three
-    paragraphs, a new `Thesis` field), and `partial` (true only if a chosen
-    worker failed). No `missing`, no error text, nothing about unchosen
+    when done, a `Report`: summary, bull and bear points, `partial` (true only
+    if a chosen worker failed) and, since decision 25, the verdict and
+    `references`. No `missing`, no error text, nothing about unchosen
     workers. Blank points are dropped; an empty side shows "No clear … points"
     in the UI; the fallback theses become `no_report` and a plain "try again"
     message. The not-found dead end from the error-analysis log shows a
@@ -297,6 +296,24 @@ parse_query
       ~13% gross margin scores -1 by design of its business), and there is no
       valuation signal, so "Leans bullish" can mean a good business at a high
       price. Both are in the Backlog.
+25. **No "Overall" section; the summary sits in the verdict panel, and every
+    reply lists its sources.** Summary, Overall and the verdict panel said the
+    same thing three times. Now the summary (2-3 sentences: the answer, the lean
+    and confidence, the main figures, and which horizon points which way) is
+    the report's only prose, shown under the lean. In its place at the bottom,
+    a collapsible "Sources" section on reports and answer cards, built in
+    Python, not by Gemini: Gemini never fetches data (rule 1), so it has no
+    citations to give, and Google Search grounding would bring in outside
+    figures. Each tool attaches a `SourceInfo` (`src/tools/sources.py`): the
+    Yahoo Finance pages, the period (30 trading days, or the two fiscal years
+    compared), the fetch time, the raw values read (closes, revenue, debt...)
+    and how each field is calculated. `src/report.py` turns it into one
+    `Reference` per finding, listing the figures the reply used (verdict
+    signals plus cited evidence) with their method; the relative return sits
+    under the sector source. `build_data` leaves `source` out, so none of it
+    reaches the prompt. A section, not a `/references` page: runs aren't
+    stored, so a page would have nothing to load. The note says yfinance is
+    unofficial and can differ slightly from filings.
 ## State schema (`src/state.py`)
 
 Pydantic `AgentState`. Nodes receive the model instance and return a partial
@@ -551,6 +568,12 @@ through the nodes.
   similar) to `fetch_financials` and score it as a long-term signal; score
   margins against sector medians once those are fetched. Tune all thresholds
   from error analysis on real traces.
+- **Sources: link the SEC filing (decision 25).** Look up the company's CIK
+  and link the 10-K/10-Q the fiscal year came from, next to the Yahoo pages.
+- **Figures next to each bull/bear point (decision 25).** Gemini tends to
+  write points without numbers and leave the figures in `evidence`; showing
+  each point's cited figures in Python would make them concrete without
+  trusting the model to quote them.
 - **"Give me the full report" after an answer card (decision 23).** Needs
   multi-turn chat: a checkpointer with an outside store (Redis or Postgres),
   built with Supabase chat history.

@@ -24,7 +24,6 @@ THESIS = Thesis(
     bull_points=[ThesisPoint(claim="Gross margin is high.", evidence=["financials.gross_margin"])],
     bear_points=[],
     missing=["price_history: not dispatched", "sector_performance: not dispatched"],
-    overall=["One.", "Two.", "Three."],
 )
 ANSWER = Answer(text="Nvidia's gross margin is 70.0%.", evidence=["financials.gross_margin"])
 ALL = ["price_history", "sector_performance", "financials"]
@@ -67,7 +66,7 @@ def test_several_workers_return_report_with_verdict(stubbed) -> None:
     report = body["report"]
     assert report["ticker"] == "NVDA"
     assert report["bull_points"] == ["Gross margin is high."]
-    assert report["overall"] == ["One.", "Two.", "Three."]
+    assert "overall" not in report
     assert report["verdict"]["overall"] == "leans_bullish"
     assert report["verdict"]["confidence"] == "high"
     assert "missing" not in report and "findings" not in body

@@ -21,7 +21,8 @@ Dynamic fan-out over a fixed set of workers (conditional edge returning a list o
     -> parallel: any of {price_history, sector_performance, financials} workers
     -> each worker appends one Finding to state.findings
     -> synthesize -> answer mode: short answer + figures
-                  -> report mode: verdict scored in Python (src/scoring.py), then bull/bear thesis explaining it
+                  -> report mode: verdict scored in Python (src/scoring.py), then a summary + bull/bear points explaining it
+    Every reply lists its sources, built in Python from each tool's SourceInfo (never from Gemini).
     -> end
 Workers are deterministic: no LLM calls inside workers.
 Planned later: a reviewer loop after the workers, capped by a review_round counter.
@@ -35,7 +36,7 @@ Planned later: a reviewer loop after the workers, capped by a review_round count
 4. Prompts live in src/prompts/*.md as files, never inline strings.
 
 ## Repo layout
-src/tools/     data fetchers (yfinance)
+src/tools/     data fetchers (yfinance); each result carries a SourceInfo (src/tools/sources.py)
 src/nodes/     one graph node per file
 src/graph.py   wires nodes into the LangGraph graph
 src/prompts/   prompt templates

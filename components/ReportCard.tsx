@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Lean, Report } from "@/lib/api";
+import Sources from "./Sources";
 import VerdictPanel from "./VerdictPanel";
 
 const LEAN_TEXT: Record<Lean, string> = { leans_bullish: "Leans bullish", mixed: "Mixed", leans_bearish: "Leans bearish" };
@@ -36,7 +37,9 @@ function asText(r: Report): string {
     "",
     "Bear case",
     ...(r.bear_points.length ? r.bear_points.map((p) => `- ${p}`) : ["- None from the data available."]),
-    ...(r.overall.length ? ["", "Overall", ...r.overall] : []),
+    ...(r.references.length
+      ? ["", "Sources", ...r.references.map((s, i) => `${i + 1}. ${s.title}, ${s.publisher}${s.period ? `, ${s.period}` : ""}: ${s.links.map((l) => l.url).join(" ")}`)]
+      : []),
     "",
     "AI-generated. Don't make financial decisions based solely on this report.",
   ].join("\n");
@@ -64,8 +67,8 @@ export default function ReportCard({ report, onAnother }: { report: Report; onAn
         {report.ticker && <span className="ticker">{report.ticker}</span>}
         <span className="asof">As of {today}</span>
       </div>
-      {report.verdict && <VerdictPanel verdict={report.verdict} />}
-      {report.summary && (
+      {report.verdict && <VerdictPanel verdict={report.verdict} summary={report.summary} />}
+      {!report.verdict && report.summary && (
         <section className="summary">
           <p className="label">Summary</p>
           <p>{report.summary}</p>
@@ -77,14 +80,7 @@ export default function ReportCard({ report, onAnother }: { report: Report; onAn
           <Case kind="bear" points={report.bear_points} />
         </section>
       )}
-      {report.overall.length > 0 && (
-        <section className="overall">
-          <p className="label">Overall</p>
-          {report.overall.map((p, i) => (
-            <p key={i}>{p}</p>
-          ))}
-        </section>
-      )}
+      <Sources references={report.references} />
       {report.partial && <div className="partial">Some data wasn&apos;t available, so this report is partial.</div>}
       <div className="report-actions">
         <button className="btn-ghost" type="button" onClick={copy}>

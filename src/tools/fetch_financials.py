@@ -6,7 +6,21 @@ model never sees the statements themselves, only the resulting dict.
 
 import pandas as pd
 import yfinance as yf
+from typing import Optional
+
 from pydantic import BaseModel
+
+from src.tools.sources import Link, RawFigure, SourceInfo, as_date, now, yahoo_url
+
+METHODS = {
+    "gross_margin": "Gross Profit ÷ Total Revenue, latest fiscal year",
+    "operating_margin": "Operating Income ÷ Total Revenue, latest fiscal year",
+    "net_margin": "Net Income ÷ Total Revenue, latest fiscal year",
+    "revenue_growth_yoy": "(latest Total Revenue − prior year's) ÷ prior year's",
+    "debt_to_equity": "Total Debt ÷ Stockholders' Equity, latest balance sheet",
+    "current_ratio": "Current Assets ÷ Current Liabilities, latest balance sheet",
+    "quick_ratio": "(Current Assets − Inventory) ÷ Current Liabilities, latest balance sheet",
+}
 
 
 class Fundamentals(BaseModel):
@@ -17,6 +31,7 @@ class Fundamentals(BaseModel):
     debt_to_equity: float
     current_ratio: float
     quick_ratio: float
+    source: Optional[SourceInfo] = None  # shown as a reference; never sent to Gemini
 
 
 def _row(statement: pd.DataFrame, *labels: str) -> pd.Series:
@@ -71,4 +86,28 @@ def fetch_financials(ticker: str) -> Fundamentals:
         debt_to_equity=float(total_debt.iloc[0]) / float(equity.iloc[0]),
         current_ratio=float(current_assets.iloc[0]) / current_liabilities_latest,
         quick_ratio=(float(current_assets.iloc[0]) - float(inventory.iloc[0])) / current_liabilities_latest,
+        source=SourceInfo(
+            title=f"{ticker} annual financial statements",
+            links=[
+                Link(label=f"{ticker} income statement", url=yahoo_url(ticker, "financials")),
+                Link(label=f"{ticker} balance sheet", url=yahoo_url(ticker, "balance-sheet")),
+            ],
+            period_kind="annual",
+            period_start=as_date(revenue.index[1]),
+            period_end=as_date(revenue.index[0]),
+            fetched_at=now(),
+            inputs=[
+                RawFigure(label="Total Revenue", value=latest_revenue, kind="money"),
+                RawFigure(label="Total Revenue, prior year", value=prior_revenue, kind="money"),
+                RawFigure(label="Gross Profit", value=float(gross_profit.iloc[0]), kind="money"),
+                RawFigure(label="Operating Income", value=float(operating_income.iloc[0]), kind="money"),
+                RawFigure(label="Net Income", value=float(net_income.iloc[0]), kind="money"),
+                RawFigure(label="Total Debt", value=float(total_debt.iloc[0]), kind="money"),
+                RawFigure(label="Stockholders' Equity", value=float(equity.iloc[0]), kind="money"),
+                RawFigure(label="Current Assets", value=float(current_assets.iloc[0]), kind="money"),
+                RawFigure(label="Current Liabilities", value=current_liabilities_latest, kind="money"),
+                RawFigure(label="Inventory", value=float(inventory.iloc[0]), kind="money"),
+            ],
+            methods=METHODS,
+        ),
     )

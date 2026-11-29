@@ -41,7 +41,6 @@ class Thesis(BaseModel):
     bull_points: list[ThesisPoint]
     bear_points: list[ThesisPoint]
     missing: list[str]
-    overall: list[str] = []  # three short paragraphs; empty on the fallback theses
 
 
 class Answer(BaseModel):

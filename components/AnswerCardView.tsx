@@ -1,6 +1,7 @@
 "use client";
 
 import type { AnswerCard } from "@/lib/api";
+import Sources from "./Sources";
 
 export default function AnswerCardView({ answer }: { answer: AnswerCard }) {
   return (
@@ -20,6 +21,7 @@ export default function AnswerCardView({ answer }: { answer: AnswerCard }) {
           ))}
         </dl>
       )}
+      <Sources references={answer.references} />
       <div className="disclaimer">
         <span aria-hidden="true">⚠</span>
         <span>AI-generated and may contain mistakes. Not financial advice.</span>

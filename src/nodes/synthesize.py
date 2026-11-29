@@ -30,6 +30,11 @@ PERCENT_FIELDS = {
     "revenue_growth_yoy",
 }
 
+# Summaries of the fixed theses written without Gemini; src/report.py shows these as "no report".
+NO_DATA_SUMMARY = "No data was available to answer this question."
+FAILED_SUMMARY = "Synthesis failed, so no thesis could be written."
+FALLBACK_SUMMARIES = {NO_DATA_SUMMARY, FAILED_SUMMARY}
+
 log = logging.getLogger("advisor.synthesize")
 
 
@@ -45,8 +50,9 @@ def _format_section(data: dict) -> dict:
 
 
 def build_data(findings: list[Finding], mandates_dispatched: list[WorkerName]) -> dict:
-    """Pure-Python data dict for the prompt: one section per successful finding, plus derived and missing."""
-    raw = {f.source: f.data.model_dump() for f in findings if f.data is not None}
+    """Pure-Python data dict for the prompt: one section per successful finding, plus derived and missing.
+    Each tool's `source` (links, raw inputs) is left out: it is for the user's references, not for Gemini."""
+    raw = {f.source: f.data.model_dump(exclude={"source"}) for f in findings if f.data is not None}
     data: dict = {source: _format_section(values) for source, values in raw.items()}
 
     if "price_history" in raw and "sector_performance" in raw:
@@ -159,7 +165,7 @@ def synthesize(state: AgentState) -> dict:
     if not any(f.data is not None for f in state.findings):
         log.info("Decision: no successful findings, returning fixed thesis without calling Gemini")
         thesis = Thesis(
-            summary="No data was available to answer this question.",
+            summary=NO_DATA_SUMMARY,
             bull_points=[],
             bear_points=[],
             missing=data["missing"],
@@ -174,7 +180,7 @@ def synthesize(state: AgentState) -> dict:
         log.exception("Thesis generation failed, returning fallback thesis")
         return {
             "thesis": Thesis(
-                summary="Synthesis failed, so no thesis could be written.",
+                summary=FAILED_SUMMARY,
                 bull_points=[],
                 bear_points=[],
                 missing=data["missing"],

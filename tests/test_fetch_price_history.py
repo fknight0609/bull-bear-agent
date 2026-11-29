@@ -65,3 +65,11 @@ def test_raises_when_insufficient_history(monkeypatch):
     monkeypatch.setattr(module.yf, "Ticker", lambda ticker: _StubTicker(short_history))
     with pytest.raises(ValueError, match="Not enough trading history"):
         fetch_price_history("AAPL")
+
+
+def test_source_records_period_inputs_and_link():
+    source = fetch_price_history("AAPL").source
+    assert (source.period_kind, str(source.period_start), str(source.period_end)) == ("daily", "2024-01-01", "2024-01-30")
+    assert source.links[0].url == "https://finance.yahoo.com/quote/AAPL/history/"
+    assert {f.label: f.value for f in source.inputs}["First close"] == 100
+    assert set(source.methods) <= set(type(fetch_price_history("AAPL")).model_fields)
