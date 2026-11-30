@@ -6,6 +6,13 @@ Update it when a decision changes.
 
 ## Status
 
+**V1 is done and in production** (https://bull-bear-agent.vercel.app, merged
+Nov 29, 2026 as `17c4d25`): the chat UI, clarifying questions resumed from
+client-held state, a run trace for each reply, answer mode for narrow questions,
+a Python-scored verdict with bull and bear points for broad ones, and a Sources
+section on every reply. **Next: evals** (Build order below). Still open before
+the URL is shared widely: rate limit and API key (Backlog).
+
 | Step | State |
 |---|---|
 | Fetch tools: price history, sector performance, financials | done |
@@ -18,23 +25,29 @@ Update it when a decision changes.
 | Worker nodes (x3) + fan-out edge after dispatch | done, run live locally in the debug UI |
 | synthesize node + `Thesis` model | done, run live locally in the debug UI |
 | LangSmith tracing (`src/tracing.py`, `wrap_gemini` in `src/llm.py`, flush in the API) | done locally: traces arrive with node spans, nested Gemini calls and `source` tags; checked that no API key appears in trace data. Vercel `LANGSMITH_*` vars not set yet |
-| LangSmith evals (`evals/`, `scripts/run_evals.py`), dataset curated in LangSmith (decision 17) | built, evaluators unit-tested; dataset not seeded, no experiment run yet |
-| **Next:** trace-driven error analysis (see Build order) | in progress; findings so far in "Error analysis log" |
+| LangSmith evals (`evals/`, `scripts/run_evals.py`), dataset curated in LangSmith (decision 17) | built for V0, evaluators unit-tested and updated for answer mode and the verdict; dataset not seeded, no experiment run yet |
+| **Next:** evals for V1 (see Build order and "Evals for V1") | not started |
+| Trace-driven error analysis | started on V0; findings in "Error analysis log", to redo on V1 traces |
 | Baseline eval experiment | after error analysis |
 | Reviewer loop | after the baseline, compared against it |
 | Supabase: `runs` table / chat history | after the reviewer; for the chat UI, not for debugging (decision 18) |
-| Response mode by worker count (23) + Python-scored verdict (24) | built on branch `verdict` (on top of `chatUI`); checked locally with live Gemini |
-| Next.js chat UI (decision 16), client-held resume (19), run trace (20), user-facing reply (21) | built on branch `chatUI`, moved ahead of the reviewer and Supabase; checked locally with live Gemini, Vercel preview to check |
-| FastAPI endpoint (`api/index.py`: `GET /health`, `POST /research`), run locally with uvicorn + curl | done, tests in `tests/test_api.py`; a live run hit Gemini 503s and a hang before the timeout was added (decision 15) |
+| Next.js chat UI (decision 16), client-held resume (19), run trace (20), user-facing reply (21) | done, V1 |
+| Response mode by worker count (23) + Python-scored verdict (24) | done, V1 |
+| Verdict summary replaces Overall; Sources section built in Python (25) | done, V1 |
+| FastAPI endpoint (`api/index.py`: `GET /health`, `POST /api/research`, docs at `/api/docs` off in production) | done, tests in `tests/test_api.py` |
 | Gemini client timeout and retry (`src/llm.py`), model `gemini-3.1-flash-lite` | done, live run through the API worked |
 | Model fallback on retry | backlog |
 | `requirements.txt` (runtime) and `requirements-dev.txt`, `pytest.ini` | done |
 | Vercel config (`vercel.json` with `maxDuration` 100, `.vercelignore`) | done |
-| Deploy to Vercel (project `bull-bear-agent`, GitHub connected) | done: live in production, `/health`, `/docs` and a live `POST /research` checked; open to the public, see Backlog. Branch `chatUI` moves the API to `/api/research` (decision 22) |
-| UI redo, rate limit, disclaimer, API key | backlog, before the URL is shared |
+| Deploy to Vercel (project `bull-bear-agent`, GitHub connected) | done: chat UI and API in one project (decision 22). Merging to `main` deploys production; branch pushes don't build previews, so previews come from `vercel deploy` |
+| UI redo, AI disclaimer | done, V1 |
+| Rate limit, API key | backlog, before the URL is shared widely |
 | Supabase pgvector + RAG | later, corpus not decided |
 
 ## Build order (current)
+
+V1 (everything up to the chat UI, response modes, verdict and sources) is
+done. The order from here is evals, then the reviewer, then Supabase.
 
 1. **Tracing on.** Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`,
    `LANGSMITH_PROJECT` in `.env`; run queries from Streamlit or uvicorn and
@@ -42,7 +55,9 @@ Update it when a decision changes.
    the Gemini calls nested inside.
 2. **Generate traces on purpose.** 20–30 hand-picked queries over a few days
    (free-tier quota): narrow and broad questions, aliases (Google, AMD), dual
-   listings (Shell), several companies, nonsense.
+   listings (Shell), several companies, nonsense, and clarifying-question
+   follow-ups and candidate picks from the chat UI. Set the `LANGSMITH_*` vars
+   in Vercel too, so production runs are traced.
 3. **Error analysis before evals.** Read the traces, note each failure in
    plain words, then group them into failure types. Only failure types that
    actually occur get an evaluator.
@@ -55,7 +70,7 @@ Update it when a decision changes.
    reviewer must beat.
 6. **Reviewer loop**, compared against the baseline in LangSmith.
 7. **Supabase** (chat history). The Next.js chat UI was built earlier than
-   planned (branch `chatUI`), so prototype feedback could shape the API.
+   planned (V1), so prototype feedback could shape the API.
 
 ## How we build
 
@@ -221,7 +236,9 @@ parse_query
       `dispatch` (required ⊆ chosen ⊆ allowed), `thesis_present`,
       `evidence_valid`, `evidence_coverage` (share of points that cite data),
       `percent_grounded` (every "N%" in the text matches a data figure within
-      0.5 pp, a rule 1 check) and `missing_complete`. `evidence_valid` should
+      0.5 pp, a rule 1 check), `missing_complete`, and since V1
+      `verdict_stated` and `answer_present` (answer mode). The V1 additions
+      are under "Evals for V1". `evidence_valid` should
       always be 1, since synthesize drops unknown keys; `evidence_coverage` is
       where dropped keys show up.
 18. **Run persistence for debugging is LangSmith, not Supabase.** Every traced
@@ -483,6 +500,35 @@ outputs, timings) and score the agent against a fixed dataset.
 - Later: an LLM judge for "summary answers the question", once error analysis
   shows it's needed.
 
+**Evals for V1** (the next step; the V0 evals only knew one response shape)
+- **Dataset schema:** add `response_mode` (`answer` | `report`) to the
+  expected outputs, and examples that resume: a clarifying answer
+  (`clarification`) and a picked candidate (`chosen_company`) as inputs, since
+  the graph is stateless and both are ordinary runs.
+- **New deterministic metrics:**
+  - `response_mode`: matches the expected mode (follows from `dispatch`, but
+    states the intent).
+  - `specificity`: share of bull and bear points whose text states the value
+    of a key they cite. The first V1 run (Nvidia, Nov 29) had most points
+    without a figure (see the log), so this starts low.
+  - `references_complete`: every successful finding has a reference and every
+    figure the reply used appears in its calculations. Cheap; could also be a
+    pytest test.
+  - `summary_length`: the summary is 2-3 sentences (decision 25).
+- **Existing metrics to keep:** `status`, `ticker`, `candidates`, `dispatch`,
+  `evidence_valid`, `evidence_coverage`, `percent_grounded` (summary and
+  points, plus the answer text), `verdict_stated`, `missing_complete`,
+  `answer_present`.
+- **LLM judge, only once hand labels exist:** `answers_question` and
+  `evidence_relevance`, calibrated against 20-30 labelled runs.
+- **Frozen-findings synthesize cases:** save the findings from a trace and
+  run only synthesize, so the data stays fixed while prompts change (one
+  Gemini call per case). Use these for the bullet-figure problem before
+  touching the prompt again.
+- **Order:** seed the dataset, run `--mode routing` (no synthesize calls),
+  then a full baseline. Commit before each experiment so `revision_id` ties it
+  to the code.
+
 **Why before the reviewer loop:** the loop adds rounds and re-runs that are
 hard to debug from the final state alone; traces show each round.
 
@@ -495,6 +541,7 @@ is fixed separately, not as part of logging it)
 | "Tell me should I invest in a company that has recently in new because of their CEO's sex scandals" | No company extracted; generic clarifying question. Correct not to guess. | Clarifying question ignores the context. Event-based resolution needs a news/search tool, not model memory. No news data even once a company is named. |
 | "Should I invest in ServiceNow" | All deterministic metrics 1.0, all three workers. Thesis states no figures; "underperforming the sector" cites `price_history.price_vs_sma20`; missed the ~33% one-week drop (real, not a split artefact) and the gross-vs-operating margin gap; `missing` empty although there is no news. | **Vague claims** (no figures), **irrelevant evidence**, **missed key story**, **incomplete use of data**, **doesn't frame the question**. |
 | "What is Nvidia's gross margin?" | Correct: financials only, margin stated with evidence. | — (regression case) |
+| "Should I buy Nvidia?" (V1, Nov 29, 2026) | Verdict, summary and sources correct; the summary quotes its figures. Most bull and bear points state no figure ("Exceptional profitability supports a strong long-term case") and leave the figures in `evidence`, even after two prompt changes. | **Vague claims** (no figures). Fix candidate: show each point's cited figures from Python (Backlog). |
 
 Implications for the evaluators and the seed set:
 - The seed `not-found` example expects `status: not_found` with no question,
