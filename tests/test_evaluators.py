@@ -127,3 +127,25 @@ def test_example_without_reference_outputs_scores_thesis_only():
     t = thesis(("Gross margin is 70.0%", ["financials.gross_margin"]), missing=MISSING_TWO)
     result = scores(score_run(outputs(**FINANCIALS_ONLY, thesis=t), {}))
     assert "status" not in result and result["thesis_present"] == 1
+
+
+def test_answer_mode_scores_the_answer_not_a_thesis():
+    from src.state import Answer
+
+    answer = Answer(text="Gross margin is 70.0%, not 99%.", evidence=["financials.gross_margin"])
+    result = scores(score_run(outputs(**FINANCIALS_ONLY, response_mode="answer", answer=answer), EXPECT_FINANCIALS))
+    assert result["answer_present"] == 1 and result["evidence_valid"] == 1
+    assert result["percent_grounded"] == 0.5  # 99% is not in the data
+    assert "thesis_present" not in result
+
+
+def test_verdict_must_be_stated_in_summary():
+    from src.scoring import score
+    from tests.test_workers import FUNDAMENTALS, PRICE_HISTORY
+
+    verdict = score(PRICE_HISTORY, None, FUNDAMENTALS)  # leans bullish; its rules mention 50%
+    good = thesis(("Gross margin is above 50%", ["financials.gross_margin"]), summary="Leans bullish.", missing=MISSING_TWO)
+    bad = thesis(summary="Looks bearish to me.", missing=MISSING_TWO)
+    ok = scores(score_run(outputs(**FINANCIALS_ONLY, thesis=good, verdict=verdict), EXPECT_FINANCIALS))
+    assert ok["verdict_stated"] == 1 and ok["percent_grounded"] == 1
+    assert scores(score_run(outputs(**FINANCIALS_ONLY, thesis=bad, verdict=verdict), EXPECT_FINANCIALS))["verdict_stated"] == 0

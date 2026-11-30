@@ -92,8 +92,8 @@ def test_gemini_failure_returns_fallback_thesis(monkeypatch):
 def test_write_thesis_receives_built_data(monkeypatch):
     received = {}
 
-    def fake(user_query, company_name, ticker, data):
-        received.update(user_query=user_query, company_name=company_name, ticker=ticker, data=data)
+    def fake(user_query, company_name, ticker, data, verdict):
+        received.update(user_query=user_query, company_name=company_name, ticker=ticker, data=data, verdict=verdict)
         return Thesis(summary="s", bull_points=[], bear_points=[], missing=[])
 
     monkeypatch.setattr(module, "write_thesis", fake)
@@ -101,3 +101,51 @@ def test_write_thesis_receives_built_data(monkeypatch):
     assert received["ticker"] == "NVDA"
     assert received["company_name"] == "Nvidia"
     assert received["data"]["financials"]["gross_margin"] == "70.0%"
+
+
+def test_prompt_lists_only_failed_research(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.llm import record_llm_calls
+
+    reply = '{"summary": "s", "bull_points": [], "bear_points": [], "missing": []}'
+    fake_client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: SimpleNamespace(text=reply)))
+    monkeypatch.setattr(module, "client", lambda: fake_client)
+    errored = Finding(source="sector_performance", error="no ETF data")
+    with record_llm_calls() as calls:
+        synthesize(make_state([FINANCIALS_FINDING, errored], ["sector_performance", "financials"]))
+    assert calls[0].variables["failed"] == "- sector_performance: no ETF data"  # price_history wasn't dispatched
+    assert calls[0].prompt == "synthesize.md"
+
+
+def test_missing_is_filled_by_python_not_gemini(monkeypatch):
+    generated = Thesis(summary="s", bull_points=[], bear_points=[], missing=["made up"])
+    monkeypatch.setattr(module, "write_thesis", lambda *args: generated)
+    thesis = synthesize(make_state([FINANCIALS_FINDING], ["financials"]))["thesis"]
+    assert thesis.missing == ["price_history: not dispatched", "sector_performance: not dispatched"]
+
+
+def test_prompt_data_leaves_out_missing(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.llm import record_llm_calls
+
+    reply = '{"summary": "s", "bull_points": [], "bear_points": [], "missing": []}'
+    fake_client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kw: SimpleNamespace(text=reply)))
+    monkeypatch.setattr(module, "client", lambda: fake_client)
+    with record_llm_calls() as calls:
+        synthesize(make_state([FINANCIALS_FINDING], ["financials"]))
+    assert "not dispatched" not in calls[0].variables["data"]
+    assert calls[0].variables["failed"] == "(none)"
+
+
+def test_sources_never_reach_the_prompt_data():
+    from datetime import datetime, timezone
+
+    from src.nodes.synthesize import build_data
+    from src.tools.sources import SourceInfo
+    from tests.test_workers import FUNDAMENTALS
+
+    source = SourceInfo(title="t", links=[], period_kind="none", fetched_at=datetime.now(timezone.utc), inputs=[], methods={})
+    data = build_data([Finding(source="financials", data=FUNDAMENTALS.model_copy(update={"source": source}))], ["financials"])
+    assert "source" not in data["financials"]

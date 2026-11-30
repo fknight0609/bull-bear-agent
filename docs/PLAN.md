@@ -23,13 +23,14 @@ Update it when a decision changes.
 | Baseline eval experiment | after error analysis |
 | Reviewer loop | after the baseline, compared against it |
 | Supabase: `runs` table / chat history | after the reviewer; for the chat UI, not for debugging (decision 18) |
-| Next.js chat UI (decision 16) | after Supabase |
+| Response mode by worker count (23) + Python-scored verdict (24) | built on branch `verdict` (on top of `chatUI`); checked locally with live Gemini |
+| Next.js chat UI (decision 16), client-held resume (19), run trace (20), user-facing reply (21) | built on branch `chatUI`, moved ahead of the reviewer and Supabase; checked locally with live Gemini, Vercel preview to check |
 | FastAPI endpoint (`api/index.py`: `GET /health`, `POST /research`), run locally with uvicorn + curl | done, tests in `tests/test_api.py`; a live run hit Gemini 503s and a hang before the timeout was added (decision 15) |
 | Gemini client timeout and retry (`src/llm.py`), model `gemini-3.1-flash-lite` | done, live run through the API worked |
 | Model fallback on retry | backlog |
 | `requirements.txt` (runtime) and `requirements-dev.txt`, `pytest.ini` | done |
 | Vercel config (`vercel.json` with `maxDuration` 100, `.vercelignore`) | done |
-| Deploy to Vercel (project `bull-bear-agent`, GitHub connected) | done: live in production, `/health`, `/docs` and a live `POST /research` checked; open to the public, see Backlog |
+| Deploy to Vercel (project `bull-bear-agent`, GitHub connected) | done: live in production, `/health`, `/docs` and a live `POST /research` checked; open to the public, see Backlog. Branch `chatUI` moves the API to `/api/research` (decision 22) |
 | UI redo, rate limit, disclaimer, API key | backlog, before the URL is shared |
 | Supabase pgvector + RAG | later, corpus not decided |
 
@@ -53,7 +54,8 @@ Update it when a decision changes.
 5. **Baseline experiment.** `python scripts/run_evals.py`; this is what the
    reviewer must beat.
 6. **Reviewer loop**, compared against the baseline in LangSmith.
-7. **Supabase, then the Next.js chat UI.**
+7. **Supabase** (chat history). The Next.js chat UI was built earlier than
+   planned (branch `chatUI`), so prototype feedback could shape the API.
 
 ## How we build
 
@@ -108,8 +110,9 @@ parse_query
 9. **`Thesis` shape.** `summary` (answers the user's question first), then
    `bull_points` and `bear_points`, each a `ThesisPoint` (`claim` plus
    `evidence`: keys like `financials.gross_margin` or
-   `derived.relative_return_30d`), and `missing` (what was unavailable). No
-   buy/sell instruction. Evidence keys make every claim traceable to the data
+   `derived.relative_return_30d`) and `missing` (what was unavailable, set in
+   Python). The three `overall` paragraphs were dropped in decision 25. No buy/sell instruction:
+   the report states a lean (decision 24), which is not an instruction. Evidence keys make every claim traceable to the data
    dict, so rule 1 can be checked rather than trusted.
 10. **Cross-source arithmetic lives inside synthesize, not in state.**
     `build_data` (pure Python, rule 2) formats fractions as percentage strings,
@@ -123,11 +126,15 @@ parse_query
     Gemini. If Gemini fails it returns a thesis whose summary says synthesis
     failed. `build_data(findings, mandates_dispatched)` builds the `missing`
     list (errored workers with the message, plus workers that weren't
-    dispatched). The fallback theses use it as is; on the normal path Gemini
-    writes `Thesis.missing` from it and could omit an item. A point whose
+    dispatched). `Thesis.missing` is always set from it in Python, never by
+    Gemini (Gemini could omit items). Gemini's prompt leaves `missing` and
+    undispatched workers out entirely and gets a separate "Research that
+    failed" list, so its text never mentions workers dispatch didn't choose
+    (it did, in live runs, when the list was in the prompt). A point whose
     evidence keys are all dropped is kept with empty `evidence`.
 12. **Ticker matching is ranked, not plain substring.** `resolve_ticker` tries
-    three tiers and uses only the best non-empty one: the name starts with the
+    four tiers and uses only the best non-empty one: the exact name (so a
+    candidate the user picked always resolves), then the name starts with the
     query as a whole word ("Ford" → Ford Motor, not Ashford), then the query
     as a whole word anywhere, then plain substring. Several matches in the
     chosen tier are `ambiguous` with `candidates`, so "Apple" and "Alphabet"
@@ -145,7 +152,9 @@ parse_query
 14. **The API layer is a thin adapter.** `api/index.py` only turns HTTP into
     `graph.invoke({"user_query": ...})` and the validated `AgentState` back
     into JSON (`model_dump(mode="json")`, the same state the debug UI shows).
-    No business logic, and `src/` is unchanged.
+    No business logic, and `src/` is unchanged. *Updated by decisions 20–22:*
+    it now calls `run_with_trace` and returns `build_reply(state)` plus the
+    trace instead of the raw state, at `POST /api/research`.
     - **Sync request first.** `POST /research` blocks until the run finishes
       (a plain `def`, so FastAPI runs it in a threadpool). Streaming and
       job + poll stay as later steps (see Deployment).
@@ -174,18 +183,24 @@ parse_query
     back to another model on retry is in the Backlog.
 
 16. **Chat UI is Next.js on Vercel; each message is an independent run.**
-    A ChatGPT-style conversation (message list, composer, past chats in a
-    sidebar) that calls the FastAPI API. Signed off as a Stack addition; add it
-    to CLAUDE.md's Stack section when it is built.
+    A chat (header greeting, example prompts, message list, composer) at the
+    repo root (`app/`, `components/`, `lib/`), in the same Vercel project as
+    the API. Listed in CLAUDE.md's Stack. Plain CSS ported from the prototype
+    artifact, light and dark themes.
     - **No graph memory.** The UI keeps the conversation; the graph stays
-      stateless. A clarifying answer or a picked candidate is sent as a new,
-      refined query (e.g. "Is Apple Inc. a buy?"). True follow-ups ("what about
-      its margins?") still need a checkpointer and `thread_id` (open question).
-    - **Progress while it runs.** Runs take 24 s or more, so the chat should
-      show node progress (resolving → fetching → writing). That needs request
-      model step 2: a streaming endpoint over `graph.stream()`.
-    - **Past chats come from Supabase,** so the `runs` table is built first
-      and may gain a `conversation_id`.
+      stateless (decision 19). True follow-ups ("what about its margins?")
+      still need a checkpointer and `thread_id`; revisit with the reviewer
+      loop, when a pause would come after expensive steps. A checkpointer on
+      Vercel needs an outside store (Redis or Postgres), since in-memory and
+      SQLite savers don't survive across function instances.
+    - **"Researching…" indicator while it runs,** not per-node progress. Live
+      progress needs a streaming endpoint (request model step 2); not done.
+    - **Every report carries the AI disclaimer,** and so does the composer.
+    - **"Check traces"** opens a right-hand drawer for the latest run only: the
+      graph (ran / failed / not chosen / not reached, with timings) and then
+      one row per step (decision 20). There is no run history.
+    - **Past chats come from Supabase** later, and the `runs` table may gain a
+      `conversation_id`.
 17. **Evals are deterministic and quota-aware; the dataset lives in LangSmith.**
     - **Source of truth is the LangSmith dataset `bull-bear-agent`,** because
       examples are added from traces in the LangSmith UI.
@@ -216,6 +231,89 @@ parse_query
     users) and is built with the chat UI. Revisit if traces are needed past
     LangSmith's retention, or SQL over runs is wanted.
 
+19. **Clarifying questions resume with client-held state, not a checkpointer.**
+    The graph still ends at the question; the next request carries what the
+    first run knew. `POST /api/research` takes `{query}`, or
+    `{query: answer, previous: {user_query, clarifying_question}}`, or
+    `{query, chosen_company}`. `previous` becomes `AgentState.clarification`;
+    parse_query then reads the original message, its question and the answer
+    together (`parse_answer.md`). `chosen_company` skips Gemini and calls
+    `resolve_ticker` on the exact name. Dispatch and synthesize get
+    `AgentState.question_text` (the original question plus the Q&A). Not
+    signed: the state holds only the user's own words, and every pick is
+    looked up again.
+20. **The API returns a run trace (`src/run_trace.py`).** `graph.stream`
+    with `stream_mode=["tasks", "values"]` gives each node's start, finish and
+    state update; `src/llm.py` records every Gemini call (node, prompt file,
+    filled-in values, raw reply, seconds) through a context variable, so no
+    LangSmith call is needed. The trace also lists node status (`ran`,
+    `failed`, `skipped` = not chosen by dispatch) and how the run ended
+    (`ask_user` or `report`). Worker error text appears only here.
+21. **The user never sees raw state (`src/report.py`).** The reply has a
+    `status` (`done`, `needs_answer`, `pick`, `not_found`, `no_report`) and,
+    when done, a `Report`: summary, bull and bear points, `partial` (true only
+    if a chosen worker failed) and, since decision 25, the verdict and
+    `references`. No `missing`, no error text, nothing about unchosen
+    workers. Blank points are dropped; an empty side shows "No clear … points"
+    in the UI; the fallback theses become `no_report` and a plain "try again"
+    message. The not-found dead end from the error-analysis log shows a
+    friendly message; fixing parse_query to ask a question is still open.
+22. **One Vercel project serves the chat and the API.** Next.js owns the
+    pages; the FastAPI function serves `/health` and `/api/*` through rewrites
+    (see Deployment). The interactive docs page is off in production, since
+    nobody needs to try the API by hand there and it advertises an endpoint
+    that spends Gemini quota.
+
+23. **The number of workers decides the response mode.** `dispatch` sets
+    `response_mode`: one worker means a narrow question and gets an answer
+    card (`answer.md`: one to three sentences plus the figures, which Python
+    takes straight from the data); two or more get the full report with a
+    verdict. No extra Gemini call or classification: it follows from the
+    worker choice, and the dispatch fallback (all workers) gives a report. A
+    judgment question that needs only one source ("Is Nvidia's stock going
+    up?") gets an answer card, since one source isn't enough for a verdict.
+    Asking for the full report after an answer waits for multi-turn chat
+    (checkpointer + store); for now the user asks a broader question.
+24. **The verdict is scored in Python (`src/scoring.py`), not by the model.**
+    Each figure becomes a signal (+1, 0, -1) against fixed thresholds; a
+    horizon's lean is the signal average (>= +0.34 "Leans bullish", <= -0.34
+    "Leans bearish", else "Mixed"). Short term (weeks) needs price history:
+    30-day return vs sector (+-3 points; own return +-5% without sector data),
+    trend vs the 20-day average, distance from the 30-day high (within 3% /
+    15% or more below), sector backdrop. Long term (years) needs financials:
+    gross margin (50% / 25%), operating margin (20% / 5%), revenue growth
+    (15% / 0%), debt to equity (0.5 / 2.0), current ratio (1.5 / 1.0).
+    Overall: the average of the horizons, or "Mixed" when one leans bullish
+    and the other bearish. Confidence starts at high with three sources and
+    medium with two, and drops a level when signals are split or daily
+    volatility is above 4%. Figures are compared at their displayed
+    precision, so the score always matches what the user sees. Gemini gets
+    the verdict and must explain it; the `verdict_stated` eval checks the
+    summary names the lean and not the opposite one. Not a reviewer: it runs
+    once, before the text, and sends nothing back. The reviewer loop can
+    later use it to reject a thesis that contradicts it.
+    - **Known weak spots:** margin thresholds aren't sector-aware (Costco's
+      ~13% gross margin scores -1 by design of its business), and there is no
+      valuation signal, so "Leans bullish" can mean a good business at a high
+      price. Both are in the Backlog.
+25. **No "Overall" section; the summary sits in the verdict panel, and every
+    reply lists its sources.** Summary, Overall and the verdict panel said the
+    same thing three times. Now the summary (2-3 sentences: the answer, the lean
+    and confidence, the main figures, and which horizon points which way) is
+    the report's only prose, shown under the lean. In its place at the bottom,
+    a collapsible "Sources" section on reports and answer cards, built in
+    Python, not by Gemini: Gemini never fetches data (rule 1), so it has no
+    citations to give, and Google Search grounding would bring in outside
+    figures. Each tool attaches a `SourceInfo` (`src/tools/sources.py`): the
+    Yahoo Finance pages, the period (30 trading days, or the two fiscal years
+    compared), the fetch time, the raw values read (closes, revenue, debt...)
+    and how each field is calculated. `src/report.py` turns it into one
+    `Reference` per finding, listing the figures the reply used (verdict
+    signals plus cited evidence) with their method; the relative return sits
+    under the sector source. `build_data` leaves `source` out, so none of it
+    reaches the prompt. A section, not a `/references` page: runs aren't
+    stored, so a page would have nothing to load. The note says yfinance is
+    unofficial and can differ slightly from filings.
 ## State schema (`src/state.py`)
 
 Pydantic `AgentState`. Nodes receive the model instance and return a partial
@@ -224,13 +322,19 @@ dict of only the changed keys.
 | Field | Type | Writer |
 |---|---|---|
 | `user_query` | `str` | input |
+| `clarification` | `Optional[Clarification]` (question, answer) | input, when resuming (decision 19) |
+| `chosen_company` | `Optional[str]` | input, when the user picked a candidate |
 | `company_name` | `Optional[str]` | parse_query |
 | `resolution` | `Optional[TickerResolution]` | parse_query |
 | `clarifying_question` | `Optional[str]` | parse_query |
 | `mandates_dispatched` | `list[WorkerName]` | dispatch |
+| `response_mode` | `"answer"` (one worker) or `"report"` | dispatch |
 | `findings` | `Annotated[list[Finding], operator.add]` | workers |
-| `thesis` | `Optional[Thesis]` | synthesize |
+| `thesis` | `Optional[Thesis]` | synthesize (report mode) |
+| `verdict` | `Optional[Verdict]` (`src/scoring.py`) | synthesize (report mode) |
+| `answer` | `Optional[Answer]` (text + evidence keys) | synthesize (answer mode) |
 | `ticker` | read-only property from `resolution` | — |
+| `question_text` | read-only property: `user_query` plus any clarifying Q&A | — |
 
 - `Finding` = `source: WorkerName` + `data` (one of the three tool models)
   **or** `error: str`, never both.
@@ -267,9 +371,11 @@ Next.js (React) frontend ──HTTP──→ FastAPI (Vercel Python function) �
 - `requirements.txt` (runtime only, pinned) and `requirements-dev.txt` exist.
 - `vercel.json` sets `maxDuration` to 100 and `includeFiles: "src/**"` for
   `api/index.py`, so `tickers.csv` and the prompt files are bundled.
-  **No rewrite:** Vercel's FastAPI runtime already routes every path to the
-  app. A first version rewrote `/(.*)` to `/api/index`, which made FastAPI see
-  that path and return 404 for `/health` and `/docs`.
+  With the FastAPI preset, Vercel routed every path to the app, and a first
+  version that rewrote `/(.*)` to `/api/index` made FastAPI see that path and
+  return 404 for `/health` and `/docs`. The project now uses the Next.js preset
+  with rewrites in `next.config.ts` (decision 22); check `/health` and
+  `/api/research` on each preview.
 - `.vercelignore` excludes tests, scripts, `src/temp/`, `app.py`, `.env`,
   `.venv`, `__pycache__`, `docs/`, `.env.local` and `.vercel`. The root
   `app.py` is Streamlit, so it is excluded and `api/index.py` is the
@@ -306,8 +412,20 @@ Next.js (React) frontend ──HTTP──→ FastAPI (Vercel Python function) �
 **Fallback:** keep the frontend on Vercel and host only the Python API on
 Cloud Run or Render. The frontend code stays the same.
 
+**Next.js and FastAPI in one project (decision 22).**
+- `vercel.json` sets `"framework": "nextjs"`; `api/index.py` still deploys as a
+  Python function (`maxDuration` 100, `includeFiles: "src/**"`, frontend files
+  excluded from its bundle).
+- `next.config.ts` rewrites `/health` and `/api/*` to the Python function
+  (to uvicorn on :8000 under `npm run dev`). `/home` redirects to `/`.
+- Routes: `/` chat, `GET /health` (unchanged), `POST /api/research` (was
+  `/research`, removed), `/api/docs` + `/api/openapi.json` (was `/docs`), off
+  when `VERCEL_ENV=production`.
+- The page and API share one origin, so production needs no CORS;
+  `ALLOWED_ORIGINS` is for local development only.
+
 **Request model, in order:**
-1. Synchronous `POST /research` first.
+1. Synchronous `POST /api/research` first.
 2. Add streaming via `graph.stream()` if waiting with no feedback feels bad.
    This is still one request.
 3. Async job + poll only if runs approach the limit (e.g. a reviewer loop with
@@ -445,6 +563,20 @@ Supabase calls, and database access sits in its own module, not scattered
 through the nodes.
 
 ## Backlog
+
+- **Verdict: valuation and sector-aware margins (decision 24).** Add P/E (or
+  similar) to `fetch_financials` and score it as a long-term signal; score
+  margins against sector medians once those are fetched. Tune all thresholds
+  from error analysis on real traces.
+- **Sources: link the SEC filing (decision 25).** Look up the company's CIK
+  and link the 10-K/10-Q the fiscal year came from, next to the Yahoo pages.
+- **Figures next to each bull/bear point (decision 25).** Gemini tends to
+  write points without numbers and leave the figures in `evidence`; showing
+  each point's cited figures in Python would make them concrete without
+  trusting the model to quote them.
+- **"Give me the full report" after an answer card (decision 23).** Needs
+  multi-turn chat: a checkpointer with an outside store (Redis or Postgres),
+  built with Supabase chat history.
 
 - **API key on `POST /research` (removed, re-add later).** The production URL
   is publicly reachable (Deployment Protection doesn't cover it) and every

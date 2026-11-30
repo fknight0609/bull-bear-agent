@@ -23,17 +23,17 @@ def stub(monkeypatch, workers):
 
 def test_narrow_pick_is_passed_through(monkeypatch, state):
     stub(monkeypatch, ["financials"])
-    assert dispatch(state) == {"mandates_dispatched": ["financials"]}
+    assert dispatch(state) == {"mandates_dispatched": ["financials"], "response_mode": "answer"}
 
 
 def test_duplicates_and_order_are_normalised(monkeypatch, state):
     stub(monkeypatch, ["financials", "price_history", "financials"])
-    assert dispatch(state) == {"mandates_dispatched": ["price_history", "financials"]}
+    assert dispatch(state) == {"mandates_dispatched": ["price_history", "financials"], "response_mode": "report"}
 
 
 def test_empty_pick_dispatches_all(monkeypatch, state):
     stub(monkeypatch, [])
-    assert dispatch(state) == {"mandates_dispatched": ALL}
+    assert dispatch(state) == {"mandates_dispatched": ALL, "response_mode": "report"}
 
 
 def test_gemini_failure_dispatches_all(monkeypatch, state):
@@ -41,4 +41,4 @@ def test_gemini_failure_dispatches_all(monkeypatch, state):
         raise RuntimeError("Gemini down")
 
     monkeypatch.setattr(module, "choose_workers", boom)
-    assert dispatch(state) == {"mandates_dispatched": ALL}
+    assert dispatch(state) == {"mandates_dispatched": ALL, "response_mode": "report"}

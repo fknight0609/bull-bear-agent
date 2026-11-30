@@ -78,3 +78,13 @@ def test_raises_when_insufficient_history(monkeypatch):
     monkeypatch.setattr(module.yf, "Ticker", fake_ticker)
     with pytest.raises(ValueError, match="Not enough trading history"):
         fetch_sector_performance("AAPL")
+
+
+def test_source_links_the_profile_and_the_etf():
+    source = fetch_sector_performance("AAPL").source
+    assert source.title == "Technology sector, tracked by XLK"
+    assert [link.url for link in source.links] == [
+        "https://finance.yahoo.com/quote/AAPL/profile/",
+        "https://finance.yahoo.com/quote/XLK/history/",
+    ]
+    assert source.period_kind == "daily" and source.period_start < source.period_end

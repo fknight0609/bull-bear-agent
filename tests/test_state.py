@@ -53,3 +53,12 @@ def test_findings_reducer_concatenates():
     a = [Finding(source="financials", error="a")]
     b = [Finding(source="price_history", error="b")]
     assert operator.add(a, b) == a + b
+
+
+def test_question_text_includes_clarifying_answer():
+    from src.state import AgentState
+
+    plain = AgentState(user_query="Is it a buy?")
+    assert plain.question_text == "Is it a buy?"
+    resumed = AgentState(user_query="Is it a buy?", clarification={"question": "Which company?", "answer": "Tesla"})
+    assert "Which company?" in resumed.question_text and "Tesla" in resumed.question_text

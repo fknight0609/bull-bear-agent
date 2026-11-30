@@ -19,15 +19,20 @@ class TickerResolution(BaseModel):
 def resolve_ticker(company: str, data_path: Path = DEFAULT_DATA_PATH) -> TickerResolution:
     """Look up `company` in the tickers CSV, preferring the closest kind of name match.
 
-    Match tiers, best first: the name starts with the query as a whole word ("Ford" -> "Ford Motor",
-    not "Ashford"); the query appears as a whole word anywhere; plain case-insensitive substring.
-    Only the best non-empty tier is used."""
+    Match tiers, best first: the exact name (a candidate the user picked); the name starts with the
+    query as a whole word ("Ford" -> "Ford Motor", not "Ashford"); the query appears as a whole word
+    anywhere; plain case-insensitive substring. Only the best non-empty tier is used."""
     query = company.strip().lower()
     if not query:
         return TickerResolution(is_present="no")
 
     escaped = re.escape(query)
-    tiers = [re.compile(rf"^{escaped}(?!\w)"), re.compile(rf"(?<!\w){escaped}(?!\w)"), re.compile(escaped)]
+    tiers = [
+        re.compile(rf"^{escaped}$"),
+        re.compile(rf"^{escaped}(?!\w)"),
+        re.compile(rf"(?<!\w){escaped}(?!\w)"),
+        re.compile(escaped),
+    ]
     matches: list[dict[str, str]] = [{} for _ in tiers]  # per tier: ticker -> company name
     with open(data_path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
